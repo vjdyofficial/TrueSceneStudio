@@ -1,0 +1,39 @@
+// TrueScene Studio — files on disk (Electron nodeIntegration): per-image edits, LUT library, open by path, export folder
+const req = globalThis.require, fs = req('fs'), fsp = fs.promises, path = req('path'), os = req('os');
+const appData = process.env.APPDATA
+  || (process.platform === 'darwin' ? path.join(os.homedir(), 'Library', 'Application Support') : path.join(os.homedir(), '.config'));
+export const ROOT = path.join(appData, 'TrueScene Studio'), EDITS = path.join(ROOT, 'edits'), LUTS = path.join(ROOT, 'luts');
+export const DEFAULT_EXPORT = path.join(os.homedir(), 'Documents', 'VJDY Official', 'Truescene', 'Exported');
+for (const d of [EDITS, LUTS]) fs.mkdirSync(d, { recursive: true });
+
+// Edits: <appData>/TrueScene Studio/edits/<image name>.json — current params + up to 30 earlier versions
+const editPath = name => path.join(EDITS, `${name}.json`);
+export async function loadEdits(name) {
+  try { return JSON.parse(await fsp.readFile(editPath(name), 'utf8')); } catch { return null; }
+}
+export async function saveEdits(name, params) {
+  const prev = await loadEdits(name);
+  const history = prev ? [{ time: prev.updated, params: prev.params }, ...(prev.history || [])].slice(0, 30) : [];
+  await fsp.writeFile(editPath(name), JSON.stringify({ image: name, updated: new Date().toISOString(), params, history }));
+}
+export async function rollback(name, steps = 1) { // params from `steps` saves ago, or null
+  return (await loadEdits(name))?.history?.[steps - 1]?.params || null;
+}
+
+// LUT library: imported .cube files are copied to <appData>/TrueScene Studio/luts/
+export const listLuts = async () => (await fsp.readdir(LUTS)).filter(f => /\.cube$/i.test(f)).sort();
+export async function importLut(file) { await fsp.writeFile(path.join(LUTS, file.name), Buffer.from(await file.arrayBuffer())); return file.name; }
+export const readLut = name => fsp.readFile(path.join(LUTS, name), 'utf8');
+export const removeLut = name => fsp.unlink(path.join(LUTS, name));
+
+// Open an image straight from a path on disk (keeps the file date for the watermark)
+export async function fileFromPath(p) {
+  const [buf, st] = await Promise.all([fsp.readFile(p), fsp.stat(p)]);
+  return new File([buf], path.basename(p), { lastModified: st.mtimeMs });
+}
+
+// Export folder: the chosen one if it exists, otherwise the default (created if missing)
+export function resolveDir(dir) {
+  const d = dir && fs.existsSync(dir) ? dir : DEFAULT_EXPORT;
+  fs.mkdirSync(d, { recursive: true }); return d;
+}

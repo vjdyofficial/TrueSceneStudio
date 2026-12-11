@@ -1,0 +1,86 @@
+h1 {
+  margin: 0;
+  line-height: 1em;
+  font-family: "Inconsolata", monospace;
+  letter-spacing: -0.05em;
+  font-weight: 650;
+  color: white !important;
+  transition: font-weight 0.3s ease;
+}
+
+h2 {
+  margin: 0;
+  line-height: 1em;
+  font-family: "Inconsolata", monospace;
+  letter-spacing: -0.05em;
+  font-weight: 350;
+  color: white !important;
+  transition: font-weight 0.3s ease;
+}
+
+h3 {
+  margin: 4px 0 0 0;
+  font-size: 14px;
+  font-family: "Roboto Mono", monospace;
+  color: white !important;
+}
+
+h4 {
+  margin: 4px 0 0 0;
+  line-height: 1em;
+  font-size: 12px;
+  font-family: "Roboto Mono", monospace;
+  color: white !important;
+  font-weight: 400 !important;
+}
+
+.components {
+  gap: 12px;
+  display: flex;
+  flex-direction: column;
+}
+
+.splash-image {
+  background-image: url("./images/welcome.svg");
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+  width: 100%;
+  height: 100%;
+  padding: 24px;
+  width: 100%;
+  height: 100%;
+  box-sizing: border-box;
+  display: flex;
+  align-items: flex-start;
+  justify-content: flex-start;
+  gap: 24px;
+}
+
+.logo_about {
+  min-width: 125px;
+}
+
+.about {
+  overflow: hidden;
+  overflow-y: auto;
+  backdrop-filter: blur(24px);
+  width: 100%;
+  height: 100%;
+  display: flex !important;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: flex-start;
+  gap: 8px;
+  padding: 16px;
+  box-sizing: border-box;
+
+  scrollbar-color: #dfff93 transparent;
+  border: 1.5px solid #444444;
+  background-color: #14141486;
+  border-radius: 6px;
+
+  code {
+    display: block;
+  }
+}

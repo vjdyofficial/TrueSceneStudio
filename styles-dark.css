@@ -1,0 +1,94 @@
+:root {
+  --defaultcolorlight: #596341;
+  --defaultcolordark: #dfff93;
+  --defaultcolorlight-secondary: #545a4a;
+  --defaultcolordark-secondary: #d0e4ae;
+  --defaultcolorlight-tertiary: #41634b;
+  --defaultcolordark-tertiary: #93ffb3;
+  --deckheight: 210px;
+  --defaultcolorobs: #dfff93;
+  --mainView: calc(100% - 400px - 400px);
+  --gradients: #4fffae, #fdd446, #ff4c96;
+  --btnmargin: 4px;
+  --topbarheight: 48px;
+  --statusbarheight: 64px;
+  --btnwidth: calc(100% - var(--btnmargin) * 2);
+  --gridnum: 20;
+  --gridnum2: 32;
+  --titlevisible: block;
+  --titlevisible2: none;
+  --visibiltyParent: flex;
+  --soundbuttonsize: 12px;
+  --soundbuttonsize2: 12px;
+  --maxheight-dialog: 400px;
+  --font:
+    "Roboto", "backend-utf-symbol", "Material Symbols Outlined",
+    "Noto Color Emoji", Arial, sans-serif;
+  --bodyfont: 20px;
+  --headfont:
+    "Roboto", "backend-utf-symbol", "Material Symbols Outlined",
+    "Noto Color Emoji", Arial, sans-serif;
+  --mediaDeckA: #c7ad7e;
+  --mediaDeckB: #83643b;
+  --audioDeckA: #b6d448;
+  --audioDeckB: #899c1f;
+  --audioDeckC: #2bd1c3;
+  --audioDeckD: #24a39d;
+  --progressbar-width: 200px;
+  --progressbar-height: 6px;
+  --progressbar-bg-color: #3b3b3b;
+  --progressbar-fill-color: #dfff93;
+  --progressbar-border-radius: 10px;
+  --fontsize-to-teleprompt: 14px;
+  --timebar-height: 40px;
+  --wavetime-height: 50px;
+  --background: #121212;
+  --background-titlebar-inactive: #1e1e1e;
+  --backgroundinvert: #f8f8f8;
+  --waveformbackground: #000000;
+  --backgroundborderctxmenu: #444444;
+  --backgroundborder: #444444;
+  --backgroundborderswitch: #8f9284;
+  --backgroundborder-darker: #242424;
+  --backgroundrange-start: var(--defaultcolordark-tertiary);
+  --backgroundrange-end: #ffffff38;
+  --text: #ffffff;
+  --button-text: var(--defaultcolordark);
+  --button-bg: var(--defaultcolordark);
+  --secondary: var(--defaultcolordark-secondary);
+  --tertiary: var(--defaultcolordark-tertiary);
+  --filter-imgcolor: brightness(0) saturate(100%) invert(94%) sepia(9%)
+    saturate(1809%) hue-rotate(26deg) brightness(104%) contrast(104%);
+  --button-bg-hover: rgb(203, 224, 180);
+  --button-bg-text: #000000;
+  --button-bgthumb: #ffffff50;
+  --colorfilter: invert(0) hue-rotate(0deg);
+  --spectrogram: contrast(0.75) saturate(1.2) brightness(1.3) invert(0)
+    hue-rotate(0deg);
+  --colorfilteronbutton: invert(0.5) brightness(2);
+  --colorfilteronbutton2: invert(0.5) brightness(0);
+  --colorize: brightness(0) saturate(100%) invert(91%) sepia(17%) saturate(749%)
+    hue-rotate(37deg) brightness(102%) contrast(101%);
+  --colorizeswitch: none --colorfilteronbutton: invert(1) hue-rotate(180deg);
+  --button-hover: rgba(255, 255, 255, 0.24);
+  --switchfalse: url("./images/checkicons/switchbg_false-d.svg");
+  --switchtrue: url("./images/checkicons/switchbg_true-def.svg");
+  --checkicon: url("./images/checkicons/checked.svg");
+  --fallback-bg: #303030;
+  --category-speech-bg: #524e0d;
+  --category-score-bg: #3a4060;
+  --category-default-bg: #58623a;
+  --category-announcement-bg: #603848;
+  --category-orchhit-bg: #6a4d36;
+  --category-fm-bg: #3d6a53;
+  --category-musicscore-bg: #4a3860;
+  --dropdown-icon: url("./images/mns-system/mns-dropdown-dark.svg");
+  --button-close-color: #e81123;
+  --titlebar-inactive-color: #202020;
+  color-scheme: dark;
+  --backgroundcover: color-mix(in srgb, var(--background) 83%, transparent);
+  --checkerboard: url("images/checkerboard-dark.svg");
+  --logicon-brightvalue: brightness(1.2);
+  --logicon-brightvalue2: brightness(0.25);
+  --invertvalue: 1.5;
+}

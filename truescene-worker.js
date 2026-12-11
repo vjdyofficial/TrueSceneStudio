@@ -1,0 +1,330 @@
+// TrueScene Studio — render worker (WebGL2 on OffscreenCanvas)
+// Messages in:  {type:'init',canvas} {type:'image',bitmap} {type:'params',params}
+//               {type:'exportCube',size} {type:'exportImage',mime}
+// Messages out: {type:'cube',text} {type:'image',blob} {type:'error',message}
+let gl, cv, ext, img = null, imgFloat = false, maskTex = null, lutTex, lutN = 2, lutOn = false, hasMask = false, SRC = null, queue = Promise.resolve(), imgTex, curveTex, T = {}, prog = {}, dirty = false;
+let S = 1, imgW = 0, imgH = 0, idleT = 0, PREVIEW_MAX = 1600; // S = working scale (1 = full quality); PREVIEW_MAX = longest side while a control moves
+const D = { exposure:0, contrast:0, highlights:0, shadows:0, whites:0, blacks:0, brightness:0,
+  temp:0, tint:0, vibrance:0, saturation:0, sharpen:0, glow:0, bloom:0, halation:0, texture:0,
+  grain:0, vignette:0, dehaze:0, glowSize:.5, texSize:.5, dehSize:.5, grainSize:0, vigSize:.25, vigFeather:.75, bloomSize:.5, bloomRange:.7, bloomSoft:.3,
+  hal:0, halSize:.4, halHardness:.5, halGrainless:1, halSrc:.75, halDst:.5, halShift:0, halHue:10,
+  ca:0, caFall:2, caBal:0, caAna:0, points:[], picks:[], dof:0, dofFeather:.1, dofBokeh:.3, dofShowMask:false, dofSens:.5, dofGrow:0, lens:0, lensMode:1, lensSize:.15, lensTrans:.25, lensAngle:0, lensRatio:1.5, lensBokeh:.3, lensX:.5, lensY:.5, lensShow:false,
+  bloomOn:false, halOn:false, caOn:false, dofOn:false, // effects are off by default
+  lutAmt:1, vertical:0, horizontal:0, rotate:0, scale:1,
+  curves:{ master:[[0,0],[1,1]], r:[[0,0],[1,1]], g:[[0,0],[1,1]], b:[[0,0],[1,1]] } };
+const P = structuredClone(D);
+
+const VS = `#version 300 es
+in vec2 p;out vec2 v;void main(){v=p*.5+.5;gl_Position=vec4(p,0,1);}`;
+const HEAD = `#version 300 es
+precision highp float;in vec2 v;out vec4 o;
+float luma(vec3 c){return dot(c,vec3(.2126,.7152,.0722));}
+`;
+// Color pass: everything that goes into a .cube export
+const COLOR = `uniform sampler2D uImg,uCurve;
+uniform float uExp,uCon,uHi,uSh,uWh,uBl,uBri,uTemp,uTint,uVib,uSat;
+uniform highp sampler3D uLut;uniform float uLutN,uLutAmt;
+uniform vec3 uHsl[8],uGS,uGM,uGH,uGG,uPkA[8];uniform vec4 uGL,uPk[8];
+vec3 rgb2hsv(vec3 c){vec4 K=vec4(0.,-1./3.,2./3.,-1.);vec4 p=mix(vec4(c.bg,K.wz),vec4(c.gb,K.xy),step(c.b,c.g));
+vec4 q=mix(vec4(p.xyw,c.r),vec4(c.r,p.yzx),step(p.x,c.r));float d=q.x-min(q.w,q.y);
+return vec3(abs(q.z+(q.w-q.y)/(6.*d+1e-10)),d/(q.x+1e-10),q.x);}
+vec3 hsv2rgb(vec3 c){vec3 p=abs(fract(c.xxx+vec3(1.,2./3.,1./3.))*6.-3.);return c.z*mix(vec3(1.),clamp(p-1.,0.,1.),c.y);}
+vec4 C(float x){return texture(uCurve,vec2(x*.99609+.00195,.5));}
+const float HC[8]=float[8](0.,.0833,.1667,.3333,.5,.6667,.75,.8333); // red..magenta
+void main(){
+ vec3 c=pow(texture(uImg,v).rgb,vec3(2.2));
+ c*=vec3(1.+.25*uTemp+.05*uTint,1.-.15*uTint,1.-.25*uTemp+.05*uTint)*exp2(uExp);
+ c=pow(max(c,0.),vec3(1./2.2));
+ c=pow(max(c,0.),vec3(exp2(-uBri*.7)));
+ c=(c-.5)*(1.+uCon)+.5;
+ float L=luma(c);
+ c+=uSh*.3*(1.-smoothstep(0.,.5,L))+uHi*.3*smoothstep(.5,1.,L)
+   +uBl*.15*(1.-smoothstep(0.,.25,L))+uWh*.15*smoothstep(.75,1.,L);
+ vec3 h=rgb2hsv(clamp(c,0.,1.)),a=vec3(0);float ws=0.;
+ for(int i=0;i<8;i++){float d=abs(h.x-HC[i]);d=min(d,1.-d);float w=max(0.,1.-d/.17);a+=uHsl[i]*w;ws+=w;}
+ for(int i=0;i<8;i++){float d=abs(h.x-uPk[i].x);d=min(d,1.-d);float w=uPk[i].w*max(0.,1.-d/.06);a+=uPkA[i]*w;ws+=w;} // picked colors
+ a=a/max(ws,1.)*smoothstep(0.,.15,h.y);
+ h.x=fract(h.x+a.x*.0833);h.y=clamp(h.y*(1.+a.y),0.,1.);h.z*=1.+a.z*.5;
+ c=hsv2rgb(h);L=luma(c);
+ c=mix(vec3(L),c,(1.+uSat)*(1.+uVib*(1.-h.y)));
+ float s=1.-smoothstep(0.,.5,L),hi=smoothstep(.5,1.,L),m=1.-s-hi;
+ c+=uGS*s+uGM*m+uGH*hi+uGG+(uGL.x*s+uGL.y*m+uGL.z*hi+uGL.w)*.2;
+ c=clamp(c,0.,1.);
+ c=vec3(C(c.r).a,C(c.g).a,C(c.b).a);       // global curve
+ c=vec3(C(c.r).r,C(c.g).g,C(c.b).b);       // R, G, B curves
+ c=mix(c,texture(uLut,c*((uLutN-1.)/uLutN)+.5/uLutN).rgb,uLutAmt); // loaded .cube
+ o=vec4(c,1);}`;
+const BLUR = `uniform sampler2D uSrc;uniform vec2 uDir;
+void main(){vec3 s=texture(uSrc,v).rgb*.227;
+ s+=(texture(uSrc,v+uDir*1.385).rgb+texture(uSrc,v-uDir*1.385).rgb)*.316;
+ s+=(texture(uSrc,v+uDir*3.231).rgb+texture(uSrc,v-uDir*3.231).rgb)*.07;o=vec4(s,1);}`;
+const EXTRACT = `uniform sampler2D uSrc;uniform float uLo,uSoft;uniform vec2 uPx;
+void main(){vec3 c=(texture(uSrc,v+uPx*vec2(-1,-1)).rgb+texture(uSrc,v+uPx*vec2(1,-1)).rgb
+ +texture(uSrc,v+uPx*vec2(-1,1)).rgb+texture(uSrc,v+uPx*vec2(1,1)).rgb)*.25;
+ o=vec4(c*smoothstep(uLo-uSoft,uLo+uSoft+1e-3,luma(c)),1);}`;
+const MASK = `uniform sampler2D uMask;uniform vec4 uDp[8];uniform vec2 uRes;uniform float uThr,uFeather,uGrow;
+void main(){float m=texture(uMask,v).r;vec2 e=abs(uGrow)*.015*vec2(uRes.y/uRes.x,1.);
+ for(int i=0;i<8;i++){float a=float(i)*.785;float t=texture(uMask,v+e*vec2(cos(a),sin(a))).r;m=uGrow>0.?max(m,t):uGrow<0.?min(m,t):m;}
+ float a=1.-smoothstep(uThr-uFeather,uThr+uFeather+1e-3,m);
+ float ws=625.,ds=625.; // far background = full blur; each depth point overrides locally (~20% radius)
+ for(int i=0;i<8;i++){if(uDp[i].w<.5)continue;vec2 d=(v-uDp[i].xy)*vec2(uRes.x/uRes.y,1.);float w=1./(dot(d,d)+1e-4);w*=w;ws+=w;ds+=w*uDp[i].z;}
+ o=vec4(a*ds/ws,0,0,1);}`; // output: blur amount
+// Lens blur shapes -> blur amount (0 sharp, 1 full): 0 linear band, 1 ellipse, 2 point depth
+const LENS = `uniform vec2 uRes,uC;uniform float uMode,uSize,uTrans,uAng,uRatio;uniform vec4 uDp[8];
+void main(){vec2 p=(v-uC)*vec2(uRes.x/uRes.y,1.);float c=cos(uAng),s=sin(uAng);p=vec2(c*p.x+s*p.y,-s*p.x+c*p.y);float a;
+ if(uMode<.5) a=smoothstep(uSize,uSize+uTrans+1e-3,abs(p.y));
+ else if(uMode<1.5) a=smoothstep(uSize,uSize+uTrans+1e-3,length(p*vec2(1./uRatio,1.)));
+ else{float ws=625.,ds=625.;for(int i=0;i<8;i++){if(uDp[i].w<.5)continue;vec2 d=(v-uDp[i].xy)*vec2(uRes.x/uRes.y,1.);
+  float w=1./(dot(d,d)+1e-4);w*=w;ws+=w;ds+=w*uDp[i].z;}a=ds/ws;}
+ o=vec4(a,0,0,1);}`;
+// Depth of field: lens-style disc blur driven by a blur-amount texture.
+// Today the amount comes from the AI subject mask; later a depth map can feed the same uMask.
+const DOF = `uniform sampler2D uSrc,uMask;uniform vec2 uRes;uniform float uRad,uFeather,uBokeh,uShow;
+float amt(vec2 p){return texture(uMask,p).r;} // 0 subject, 1 background
+void main(){float a=amt(v);
+ if(uShow>.5){o=vec4(vec3(1.-a),1);return;}
+ vec3 c=texture(uSrc,v).rgb;if(a<.01){o=vec4(c,1);return;}
+ vec3 acc=vec3(0);float ws=0.;vec2 asp=vec2(uRes.y/uRes.x,1.);
+ float j=fract(sin(dot(v*uRes,vec2(12.9898,78.233)))*43758.5453)*6.2832;
+ for(int i=0;i<96;i++){float r=sqrt((float(i)+.5)/96.),t=float(i)*2.39996+j;
+  vec2 p=v+vec2(cos(t),sin(t))*r*uRad*a*asp;vec3 s=texture(uSrc,p).rgb;
+  float w=amt(p)*(1.+uBokeh*8.*pow(luma(s),4.))+1e-4; // background-only taps: no subject halo
+  acc+=s*w;ws+=w;}
+ o=vec4(mix(c,acc/ws,a),1);}`;
+// Final pass: perspective, sharpen and shader effects (not in .cube)
+const FX = `uniform sampler2D uSrc,uBlur,uBloomT,uHalT,uGlowT,uTexT,uDehT;uniform mat3 uH;uniform vec2 uRes;
+uniform float uSharp,uGlow,uTex,uGrain,uVig,uDehaze,uBloom,uHal,uHalGL,uHalDst,uHalShift,uCA,uCAFall,uCABal,uCAAna,uGrainSz,uVigSz,uVigFe;
+uniform vec3 uHalCol;uniform vec4 uSel[8],uSelA[8]; // sel: x,y,radius,active  adj: bright,contrast,sat,structure
+float hash(vec2 p){return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453);}
+void main(){
+ vec3 q=uH*vec3(v*2.-1.,1.);vec2 uv=q.xy/q.z*.5+.5;
+ if(any(lessThan(uv,vec2(0)))||any(greaterThan(uv,vec2(1)))){o=vec4(0,0,0,1);return;}
+ vec2 px=1./uRes,r=uv-.5,asp=vec2(uRes.x/uRes.y,1.);
+ vec2 off=r*vec2(1.+uCAAna,1.-.5*uCAAna)*uCA*.015*pow(length(r)*1.414,uCAFall);   // chromatic aberration
+ vec3 c=vec3(texture(uSrc,uv+off*(1.+uCABal)).r,texture(uSrc,uv).g,texture(uSrc,uv-off*(1.-uCABal)).b);
+ vec3 n=texture(uSrc,uv+vec2(px.x,0)).rgb+texture(uSrc,uv-vec2(px.x,0)).rgb
+       +texture(uSrc,uv+vec2(0,px.y)).rgb+texture(uSrc,uv-vec2(0,px.y)).rgb;
+ vec3 b=texture(uBlur,uv).rgb;
+ if(uSharp>=0.) c+=(c*4.-n)*uSharp; // sharpen
+ else { float k=-uSharp; c=mix(c,mix((c+n)*.2,b,max(0.,k*2.-1.)),min(1.,k*2.)); } // blur: soft first, then wide
+ c+=(c-texture(uTexT,uv).rgb)*uTex;
+ vec3 dh=texture(uDehT,uv).rgb;float hz=uDehaze*min(dh.r,min(dh.g,dh.b))*.9;c=(c-hz)/max(1.-hz,.1);
+ for(int i=0;i<8;i++){if(uSel[i].w<.5)continue;   // selective points: distance + color similarity
+  vec3 pc=texture(uBlur,uSel[i].xy).rgb;
+  float w=(1.-smoothstep(0.,uSel[i].z,distance(uv*asp,uSel[i].xy*asp)))*exp(-8.*dot(c-pc,c-pc));
+  vec4 A=uSelA[i]*w;
+  c=(c+A.x*.3-.5)*(1.+A.y)+.5;c=mix(vec3(luma(c)),c,1.+A.z);c+=(c-b)*A.w*1.5;}
+ c+=texture(uBloomT,uv).rgb*uBloom*2.;
+ float hd=1.-smoothstep(uHalDst-.15,uHalDst+.15,luma(c));   // tones that receive halation
+ c+=uHalCol*(luma(texture(uHalT,uv).rgb)*hd+uHalShift*.1)*uHal*3.*mix(.4+1.2*hash(uv*uRes+7.),1.,uHalGL);
+ c=1.-(1.-c)*(1.-texture(uGlowT,uv).rgb*uGlow*.5);
+ c*=max(0.,1.+uVig*smoothstep(uVigSz,uVigSz+uVigFe+1e-3,length(r)*1.414));
+ c+=(hash(floor(uv*uRes/uGrainSz))-.5)*uGrain*.15;
+ o=vec4(clamp(c,0.,1.),1);}`;
+
+function shader(t, s) { const x = gl.createShader(t); gl.shaderSource(x, s); gl.compileShader(x);
+  if (!gl.getShaderParameter(x, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(x)); return x; }
+function program(fs) { const p = gl.createProgram();
+  gl.attachShader(p, shader(gl.VERTEX_SHADER, VS)); gl.attachShader(p, shader(gl.FRAGMENT_SHADER, HEAD + fs));
+  gl.bindAttribLocation(p, 0, 'p'); gl.linkProgram(p); const u = {};
+  for (let i = 0, n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS); i < n; i++) {
+    const a = gl.getActiveUniform(p, i); u[a.name.replace('[0]', '')] = gl.getUniformLocation(p, a.name); }
+  return { p, u }; }
+function texParams(f) { for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, f], [gl.TEXTURE_MAG_FILTER, f],
+  [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v); }
+function target(w, h) { // float render target when supported (no banding)
+  const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t);
+  gl.texImage2D(gl.TEXTURE_2D, 0, ext ? gl.RGBA16F : gl.RGBA8, w, h, 0, gl.RGBA, ext ? gl.HALF_FLOAT : gl.UNSIGNED_BYTE, null);
+  texParams(gl.LINEAR); const fb = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0); return { t, fb, w, h }; }
+function free(x) { if (x) { gl.deleteTexture(x.t); gl.deleteFramebuffer(x.fb); } }
+function draw(pr, out, texs, uni) {
+  gl.useProgram(pr.p); gl.bindFramebuffer(gl.FRAMEBUFFER, out ? out.fb : null);
+  gl.viewport(0, 0, out ? out.w : cv.width, out ? out.h : cv.height); let i = 0;
+  for (const k in texs) { gl.activeTexture(gl.TEXTURE0 + i); const x = texs[k]; gl.bindTexture(x.t3 ? gl.TEXTURE_3D : gl.TEXTURE_2D, x.t3 || x); gl.uniform1i(pr.u[k], i++); }
+  for (const k in uni) { const l = pr.u[k], x = uni[k]; if (l == null || x == null) continue;
+    if (typeof x === 'number') gl.uniform1f(l, x); else if (x.length === 9) gl.uniformMatrix3fv(l, true, x);
+    else if (x.length === 2) gl.uniform2fv(l, x); else if (x.length === 4 || x.v4) gl.uniform4fv(l, x.v4 || x); else gl.uniform3fv(l, x); }
+  gl.drawArrays(gl.TRIANGLES, 0, 3); }
+
+function curve(pts) { // monotone cubic spline (Fritsch-Carlson): passes through every point, never overshoots -> 256 samples
+  pts = [...pts].sort((a, b) => a[0] - b[0]); const n = pts.length, o = new Float32Array(256);
+  if (n < 2) { for (let i = 0; i < 256; i++) o[i] = i / 255; return o; }
+  const dx = [], s = [], m = new Array(n);
+  for (let i = 0; i < n - 1; i++) { dx[i] = pts[i + 1][0] - pts[i][0]; s[i] = dx[i] > 1e-6 ? (pts[i + 1][1] - pts[i][1]) / dx[i] : 0; }
+  m[0] = s[0]; m[n - 1] = s[n - 2];
+  for (let i = 1; i < n - 1; i++) m[i] = s[i - 1] * s[i] <= 0 ? 0 : (s[i - 1] + s[i]) / 2;
+  for (let i = 0; i < n - 1; i++) { // limit tangents so the curve stays monotone between points
+    if (Math.abs(s[i]) < 1e-9) { m[i] = 0; m[i + 1] = 0; continue; }
+    const a = m[i] / s[i], b = m[i + 1] / s[i], h = a * a + b * b;
+    if (h > 9) { const t = 3 / Math.sqrt(h); m[i] = t * a * s[i]; m[i + 1] = t * b * s[i]; } }
+  for (let i = 0, j = 0; i < 256; i++) { const x = i / 255;
+    while (j < n - 2 && x > pts[j + 1][0]) j++;
+    const d = dx[j] || 1e-6, t = Math.min(Math.max((x - pts[j][0]) / d, 0), 1), t2 = t * t, t3 = t2 * t;
+    const y = (2*t3 - 3*t2 + 1) * pts[j][1] + (t3 - 2*t2 + t) * d * m[j] + (-2*t3 + 3*t2) * pts[j + 1][1] + (t3 - t2) * d * m[j + 1];
+    o[i] = Math.min(1, Math.max(0, y)); }
+  return o; }
+function updateCurve() { const c = P.curves, r = curve(c.r), g = curve(c.g), b = curve(c.b), a = curve(c.master), d = new Float32Array(1024);
+  for (let i = 0; i < 256; i++) d.set([r[i], g[i], b[i], a[i]], i * 4);
+  gl.bindTexture(gl.TEXTURE_2D, curveTex); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, 256, 1, 0, gl.RGBA, gl.FLOAT, d); }
+
+const v4 = (arr, f) => ({ v4: Array.from({ length: 8 }, (_, i) => arr[i] ? f(arr[i]) : [0, 0, 0, 0]).flat() });
+const hueRGB = h => [5, 3, 1].map(n => { const k = (n + h / 60) % 6; return 1 - Math.max(0, Math.min(k, 4 - k, 1)); });
+function colorUniforms() { const pk = P.picks || []; const hsl = [], G = {}, R = ['S', 'M', 'H', 'G'];
+  for (let i = 0; i < 8; i++) for (const k of 'hsl') hsl.push(P[`hsl${i}${k}`] || 0);
+  for (const r of R) { const h = P[`g${r}h`] || 0, s = P[`g${r}s`] || 0;
+    const c = [5, 3, 1].map(n => { const k = (n + h / 60) % 6; return 1 - Math.max(0, Math.min(k, 4 - k, 1)); });
+    const l = .2126 * c[0] + .7152 * c[1] + .0722 * c[2]; G['uG' + r] = c.map(x => (x - l) * s * .25); }
+  return { uExp:P.exposure, uCon:P.contrast, uHi:P.highlights, uSh:P.shadows, uWh:P.whites, uBl:P.blacks,
+    uBri:P.brightness, uTemp:P.temp, uTint:P.tint, uVib:P.vibrance, uSat:P.saturation, uHsl:hsl, ...G,
+    uGL:R.map(r => P[`g${r}l`] || 0), uLutN: lutN, uLutAmt: lutOn ? P.lutAmt : 0, uPk: v4(pk, p => [p.hue, 0, 0, 1]),
+    uPkA: Array.from({ length: 8 }, (_, i) => pk[i] ? [pk[i].h, pk[i].s, pk[i].l] : [0, 0, 0]).flat() }; }
+function perspective() { // output -> source mapping (tilt, rotate, scale)
+  const a = cv.width / cv.height, r = -(Number.isFinite(P.rotate) ? P.rotate : 0) * Math.PI / 180, c = Math.cos(r), s = Math.sin(r), k = 1 / (Number.isFinite(P.scale) && P.scale !== 0 ? P.scale : 1);
+  const mul = (A, B) => A.map((_, i) => { const y = i / 3 | 0, x = i % 3; return A[y*3]*B[x] + A[y*3+1]*B[3+x] + A[y*3+2]*B[6+x]; });
+  return [[1/a,0,0,0,1,0,0,0,1], [1,0,0,0,1,0,P.horizontal*.5,P.vertical*.5,1], [c*k,-s*k,0,s*k,c*k,0,0,0,1], [a,0,0,0,1,0,0,0,1]].reduce(mul); }
+
+function chain(a, b, lo, soft, size) { // extract source range -> repeated widening blur (smooth, no stepping)
+  draw(prog.extract, a, { uSrc: SRC }, { uLo: lo, uSoft: soft, uPx: [1.5 / T.full.w, 1.5 / T.full.h] });
+  for (let i = 0, n = 2 + Math.round(size * 4); i < n; i++) { const r = 1 + i * (.5 + size * 1.5);
+    draw(prog.blur, b, { uSrc: a.t }, { uDir: [r / b.w, 0] }); draw(prog.blur, a, { uSrc: b.t }, { uDir: [0, r / b.h] }); }
+  return a.t; }
+function blurAt(k, size) { // widening blur chain on the current image; size 0..1 -> softer/wider
+  const a = T[k + '1'], b = T[k + '2'], passes = 1 + Math.round(size * 3); let src = SRC;
+  for (let i = 0; i < passes; i++) { const r = 1 + i * (1 + size * 2);
+    draw(prog.blur, a, { uSrc: src }, { uDir: [r / a.w, 0] }); draw(prog.blur, b, { uSrc: a.t }, { uDir: [0, r / b.h] }); src = b.t; }
+  return src; }
+function render() { dirty = false; if (!img) return;
+  const on = k => P[k + 'On'] === false ? 0 : 1, pts = P.points || [];
+  draw(prog.color, T.full, { uImg: imgTex, uCurve: curveTex, uLut: { t3: lutTex } }, colorUniforms()); SRC = T.full.t;
+  if (on('lens') && (P.lens || P.lensShow)) { // Lens blur shares the lens engine with DoF and takes its place while on
+    draw(prog.lens, T.m, {}, { uRes: [T.full.w, T.full.h], uC: [P.lensX, 1 - P.lensY], uMode: P.lensMode, uSize: P.lensSize,
+      uTrans: P.lensTrans, uAng: P.lensAngle * Math.PI / 180, uRatio: P.lensRatio, uDp: v4(P.depthPoints || [], p => [p.x, 1 - p.y, p.depth, 1]) });
+    draw(prog.dof, T.dof, { uSrc: T.full.t, uMask: T.m.t }, { uRes: [T.full.w, T.full.h], uRad: P.lens * .04, uBokeh: P.lensBokeh, uShow: P.lensShow ? 1 : 0 });
+    SRC = T.dof.t; }
+  else if (hasMask && on('dof') && (P.dof || P.dofShowMask)) {
+    draw(prog.mask, T.m, { uMask: maskTex }, { uRes: [T.full.w, T.full.h], uThr: 1 - P.dofSens, uFeather: P.dofFeather * .5, uGrow: P.dofGrow,
+      uDp: v4(P.depthPoints || [], p => [p.x, 1 - p.y, p.depth, 1]) });
+    draw(prog.dof, T.dof, { uSrc: T.full.t, uMask: T.m.t }, { uRes: [T.full.w, T.full.h], uRad: P.dof * .04,
+      uFeather: P.dofFeather * .5, uBokeh: P.dofBokeh, uShow: P.dofShowMask ? 1 : 0 }); SRC = T.dof.t; }
+  if (P.sharpen < 0 || (P.points || []).length) { // only when sharpen-blur or selective points read this copy
+    draw(prog.blur, T.q1, { uSrc: SRC }, { uDir: [3 / T.q1.w, 0] });
+    draw(prog.blur, T.q2, { uSrc: T.q1.t }, { uDir: [0, 3 / T.q1.h] }); }
+  const bloomT = on('bloom') && P.bloom ? chain(T.b1, T.b2, P.bloomRange, P.bloomSoft * .3, P.bloomSize) : T.b1.t;
+  const halT = on('hal') && P.hal ? chain(T.h1, T.h2, P.halSrc, (1 - P.halHardness) * .3, P.halSize) : T.h1.t;
+  const glowT = P.glow ? blurAt('gl', P.glowSize) : T.q2.t, texT = P.texture ? blurAt('tx', P.texSize) : T.q2.t, dehT = P.dehaze ? blurAt('dh', P.dehSize) : T.q2.t;
+  draw(prog.fx, null, { uSrc: SRC, uBlur: T.q2.t, uBloomT: bloomT, uHalT: halT, uGlowT: glowT, uTexT: texT, uDehT: dehT }, { uH: perspective(), uRes: [T.full.w, T.full.h],
+    uGrainSz: 1 + P.grainSize * 3, uVigSz: P.vigSize, uVigFe: P.vigFeather,
+    uSharp: P.sharpen, uGlow: P.glow, uTex: P.texture, uGrain: P.grain, uVig: P.vignette, uDehaze: P.dehaze,
+    uBloom: P.bloom * on('bloom'), uHal: P.hal * on('hal'), uHalGL: P.halGrainless, uHalDst: P.halDst, uHalShift: P.halShift,
+    uHalCol: hueRGB(P.halHue), uCA: P.ca * on('ca'), uCAFall: P.caFall, uCABal: P.caBal, uCAAna: P.caAna,
+    uSel: v4(pts, p => [p.x, 1 - p.y, p.r || .15, 1]), uSelA: v4(pts, p => [p.brightness, p.contrast, p.saturation, p.structure]) }); }
+function request() { if (dirty) return; dirty = true;
+  (self.requestAnimationFrame || setTimeout)(() => {
+    if (!dirty) return; // a snapshot already drew this frame
+    try { render(); postMessage({ type: 'rendered' }); }
+    catch (e) { dirty = false; postMessage({ type: 'error', message: e?.message || String(e) }); } }); }
+
+function setMask({ width: w, height: h, data }) { // subject mask, flipped to WebGL row order
+  const f = new Float32Array(w * h); for (let y = 0; y < h; y++) f.set(data.subarray((h - 1 - y) * w, (h - y) * w), y * w);
+  if (!maskTex) maskTex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, maskTex);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.R16F, w, h, 0, gl.RED, gl.FLOAT, f); texParams(gl.LINEAR); hasMask = true; request(); }
+function preview(size) { // small top-down copy of the original photo for the AI
+  const s = Math.min(1, size / Math.max(cv.width, cv.height)), w = Math.max(1, Math.round(cv.width * s)), h = Math.max(1, Math.round(cv.height * s));
+  const t = target(w, h); draw(prog.blur, t, { uSrc: imgTex }, { uDir: [0, 0] });
+  let px; if (ext) { const f = new Float32Array(w * h * 4); gl.readPixels(0, 0, w, h, gl.RGBA, gl.FLOAT, f); px = Uint8ClampedArray.from(f, x => x * 255); }
+  else { px = new Uint8ClampedArray(w * h * 4); gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px); }
+  free(t); const out = new Uint8ClampedArray(w * h * 4);
+  for (let y = 0; y < h; y++) out.set(px.subarray((h - 1 - y) * w * 4, (h - y) * w * 4), y * w * 4);
+  postMessage({ type: 'preview', width: w, height: h, data: out }, [out.buffer]); }
+function setLut(n, data) { // 3D LUT from a .cube file (R changes fastest)
+  gl.bindTexture(gl.TEXTURE_3D, lutTex); gl.texImage3D(gl.TEXTURE_3D, 0, gl.RGB16F, n, n, n, 0, gl.RGB, gl.FLOAT, data);
+  for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE],
+    [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_R, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_3D, k, v);
+  lutN = n; }
+function buildTargets() { // intermediate buffers at working scale S; the canvas stays at full size
+  const W = Math.max(1, Math.round(imgW * S)), H = Math.max(1, Math.round(imgH * S));
+  Object.values(T).forEach(free);
+  const qw = Math.max(1, W >> 2), qh = Math.max(1, H >> 2);
+  T = { full: target(W, H), dof: target(W, H) };
+  for (const k of ['q1', 'q2', 'b1', 'b2', 'h1', 'h2', 'm', 'gl1', 'gl2', 'tx1', 'tx2', 'dh1', 'dh2']) T[k] = target(qw, qh);
+}
+function setScale(k) { if (!img || k === S) return; S = k; buildTargets(); request(); }
+function resize(w, h) { // canvas + render targets for a new photo
+  imgW = w; imgH = h; cv.width = w; cv.height = h; S = 1; hasMask = false; img = true; buildTargets(); request(); }
+function editing() { // a control moved: draw at working scale now, go back to full quality after 250 ms of rest
+  setScale(imgW ? Math.min(1, PREVIEW_MAX / Math.max(imgW, imgH)) : 1);
+  clearTimeout(idleT); idleT = setTimeout(() => setScale(1), 250); request(); }
+function setRaw({ width: w, height: h, channels: ch, max, data }) { // 16-bit RAW pixels -> half-float texture
+  const s = Math.ceil(Math.max(w, h) / gl.getParameter(gl.MAX_TEXTURE_SIZE)), W = Math.floor(w / s), H = Math.floor(h / s);
+  gl.deleteTexture(imgTex); imgTex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, imgTex);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, W, H, 0, gl.RGBA, gl.FLOAT, null); texParams(gl.LINEAR);
+  const rows = 128, buf = new Float32Array(W * rows * 4), k = 1 / max;
+  for (let y0 = 0; y0 < H; y0 += rows) { const n = Math.min(rows, H - y0); // upload in strips to keep memory low
+    for (let r = 0; r < n; r++) { const sy = (H - 1 - y0 - r) * s; // flip Y for WebGL
+      for (let x = 0; x < W; x++) { const si = (sy * w + x * s) * ch, di = (r * W + x) * 4;
+        buf[di] = data[si] * k; buf[di + 1] = data[si + 1] * k; buf[di + 2] = data[si + 2] * k; buf[di + 3] = 1; } }
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, y0, W, n, gl.RGBA, gl.FLOAT, buf.subarray(0, W * n * 4)); }
+  imgFloat = true; resize(W, H); }
+async function setImage(bmp) {
+  const max = gl.getParameter(gl.MAX_TEXTURE_SIZE), s = Math.min(1, max / Math.max(bmp.width, bmp.height));
+  const w = Math.round(bmp.width * s), h = Math.round(bmp.height * s);
+  const flipped = await createImageBitmap(bmp, { imageOrientation: 'flipY', resizeWidth: w, resizeHeight: h, resizeQuality: 'high' });
+  bmp.close(); imgFloat = false;
+  gl.deleteTexture(imgTex); imgTex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, imgTex);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, flipped); texParams(gl.LINEAR);
+  flipped.close(); resize(w, h); }
+
+function exportCube(N = 33) { // color pass only: no sharpen, effects, depth of field or perspective
+  const W = N * N, d = new Float32Array(W * N * 4);
+  for (let g = 0; g < N; g++) for (let b = 0; b < N; b++) for (let r = 0; r < N; r++)
+    d.set([r / (N - 1), g / (N - 1), b / (N - 1), 1], (g * W + b * N + r) * 4);
+  const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, W, N, 0, gl.RGBA, gl.FLOAT, d); texParams(gl.NEAREST);
+  const tg = target(W, N); draw(prog.color, tg, { uImg: t, uCurve: curveTex, uLut: { t3: lutTex } }, colorUniforms());
+  let px; if (ext) { px = new Float32Array(W * N * 4); gl.readPixels(0, 0, W, N, gl.RGBA, gl.FLOAT, px); }
+  else { const u = new Uint8Array(W * N * 4); gl.readPixels(0, 0, W, N, gl.RGBA, gl.UNSIGNED_BYTE, u); px = Float32Array.from(u, x => x / 255); }
+  const lines = [`TITLE "TrueScene Studio"`, `LUT_3D_SIZE ${N}`];
+  for (let b = 0; b < N; b++) for (let g = 0; g < N; g++) for (let r = 0; r < N; r++) {
+    const i = (g * W + b * N + r) * 4; lines.push(`${px[i].toFixed(6)} ${px[i+1].toFixed(6)} ${px[i+2].toFixed(6)}`); }
+  gl.deleteTexture(t); free(tg); return lines.join('\n') + '\n'; }
+
+const handle = async ({ data: m }) => { try {
+  if (m.type === 'init') {
+    cv = m.canvas; gl = cv.getContext('webgl2', { preserveDrawingBuffer: true, antialias: false });
+    if (!gl) throw new Error('WebGL2 is not available on this device.');
+    ext = gl.getExtension('EXT_color_buffer_float');
+    const buf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+    prog = { color: program(COLOR), blur: program(BLUR), fx: program(FX), extract: program(EXTRACT), dof: program(DOF), mask: program(MASK), lens: program(LENS) };
+    curveTex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, curveTex); texParams(gl.LINEAR); updateCurve();
+    lutTex = gl.createTexture(); setLut(2, new Float32Array([0,0,0,1,0,0,0,1,0,1,1,0,0,0,1,1,0,1,0,1,1,1,1,1]));
+  } else if (m.type === 'image') await setImage(m.bitmap);
+  else if (m.type === 'imageRaw') setRaw(m);
+  else if (m.type === 'preview') preview(m.size || 512);
+  else if (m.type === 'mask') setMask(m);
+  else if (m.type === 'reset') { for (const k in P) delete P[k]; Object.assign(P, structuredClone(D)); updateCurve(); lutOn = false; request(); }
+  else if (m.type === 'lut') { setLut(m.size, m.data); lutOn = true; request(); }
+  else if (m.type === 'lutClear') { lutOn = false; request(); }
+  else if (m.type === 'snapshot') { // rendered photo as an ImageBitmap (scopes, export preview, export)
+    if (!img) return;
+    if (!m.size) { clearTimeout(idleT); setScale(1); } // export always uses full quality
+    if (dirty) render();
+    const s = m.size ? Math.min(1, m.size / Math.max(cv.width, cv.height)) : 1;
+    const bitmap = await createImageBitmap(cv, { resizeWidth: Math.round(cv.width * s), resizeHeight: Math.round(cv.height * s), resizeQuality: 'high' });
+    postMessage({ type: 'snapshot', id: m.id, bitmap, fullW: cv.width, fullH: cv.height }, [bitmap]); }
+  else if (m.type === 'params') { Object.assign(P, m.params); if (m.params.curves) { P.curves = { ...D.curves, ...m.params.curves }; updateCurve(); } editing(); }
+  else if (m.type === 'pick') { // read the original pixel under (x, y), 0..1 from top-left
+    const fb = gl.createFramebuffer(), p = new Uint8Array(4); gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, imgTex, 0);
+    const px = Math.floor(m.x * cv.width), py = Math.floor((1 - m.y) * cv.height);
+    if (imgFloat) { const f = new Float32Array(4); gl.readPixels(px, py, 1, 1, gl.RGBA, gl.FLOAT, f); f.forEach((v, i) => p[i] = Math.min(1, v) * 255); }
+    else gl.readPixels(px, py, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, p); gl.deleteFramebuffer(fb);
+    const [r, g, b] = [p[0] / 255, p[1] / 255, p[2] / 255], mx = Math.max(r, g, b), d = mx - Math.min(r, g, b);
+    const h = d ? (mx === r ? ((g - b) / d + 6) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4) : 0;
+    postMessage({ type: 'picked', hue: h / 6, rgb: [p[0], p[1], p[2]] }); }
+  else if (m.type === 'exportCube') postMessage({ type: 'cube', text: exportCube(m.size || 33) });
+  else if (m.type === 'exportImage') { render(); postMessage({ type: 'image', blob: await cv.convertToBlob({ type: m.mime || 'image/jpeg', quality: .95 }) }); }
+} catch (e) { postMessage({ type: 'error', message: e.message || String(e) }); } };
+self.onmessage = e => { queue = queue.then(() => handle(e)); }; // keep messages in order

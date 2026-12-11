@@ -1,0 +1,109 @@
+// TrueScene Studio — export, watermark, metadata and .cube loading
+let worker, source = null, wm = null, seq = 0;
+export function connect(w) { worker = w; }
+
+// Rendered photo from the worker as { bitmap, fullW, fullH }; size = longest side (omit for full size)
+export function snapshot(size) {
+  return new Promise(resolve => {
+    const id = ++seq, onMsg = ({ data: m }) => {
+      if (m.type === 'snapshot' && m.id === id) { worker.removeEventListener('message', onMsg); resolve(m); } };
+    worker.addEventListener('message', onMsg); worker.postMessage({ type: 'snapshot', id, size });
+  });
+}
+
+function layout(sw, sh, o) { // fit inside w×h, or fill and crop the center when crop is on
+  if (!o.w || !o.h) return { w: sw, h: sh, sx: 0, sy: 0, sW: sw, sH: sh };
+  if (!o.crop) { const k = Math.min(o.w / sw, o.h / sh); return { w: Math.round(sw * k), h: Math.round(sh * k), sx: 0, sy: 0, sW: sw, sH: sh }; }
+  const k = Math.max(o.w / sw, o.h / sh), sW = o.w / k, sH = o.h / k;
+  return { w: Math.round(o.w), h: Math.round(o.h), sx: (sw - sW) / 2, sy: (sh - sH) / 2, sW, sH };
+}
+function compose(bmp, L, o) {
+  const c = new OffscreenCanvas(L.w, L.h), g = c.getContext('2d');
+  g.imageSmoothingQuality = 'high'; g.drawImage(bmp, L.sx, L.sy, L.sW, L.sH, 0, 0, L.w, L.h);
+  const lines = o.watermark ? [o.text, o.date && new Date(source?.lastModified || Date.now()).toLocaleDateString()].filter(Boolean) : [];
+  if (o.watermark && (wm || lines.length)) { // logo, then text and date lines, as one block at the chosen position
+    const m = Math.min(L.w, L.h) * .03, lw = wm ? L.w * o.size : 0, lh = wm ? lw * wm.height / wm.width : 0, fs = Math.max(8, L.w * o.textSize);
+    g.font = `600 ${fs}px "${o.font}", system-ui, sans-serif`;
+    const bw = Math.max(lw, ...lines.map(t => g.measureText(t).width)), gap = wm && lines.length ? fs * .3 : 0, bh = lh + gap + lines.length * fs * 1.3;
+    const left = o.pos.includes('left'), right = o.pos.includes('right');
+    const x = left ? m : right ? L.w - bw - m : (L.w - bw) / 2, y = o.pos.includes('top') ? m : o.pos.includes('bottom') ? L.h - bh - m : (L.h - bh) / 2;
+    const ax = w => left ? x : right ? x + bw - w : x + (bw - w) / 2;
+    g.globalAlpha = o.opacity; if (wm) g.drawImage(wm, ax(lw), y, lw, lh);
+    g.fillStyle = o.color; g.textBaseline = 'top'; g.shadowColor = 'rgba(0,0,0,.5)'; g.shadowBlur = fs * .3;
+    lines.forEach((t, i) => g.fillText(t, ax(g.measureText(t).width), y + lh + gap + i * fs * 1.3));
+  }
+  return c;
+}
+
+// Copy EXIF from the original JPEG into the export (orientation reset, pixels are already upright)
+async function withMetadata(blob) {
+  if (!source || !/\.jpe?g$/i.test(source.name) || blob.type !== 'image/jpeg') return blob;
+  const src = new Uint8Array(await source.arrayBuffer()); let i = 2, app1 = null;
+  while (i < src.length - 4 && src[i] === 0xFF) {
+    const marker = src[i + 1], len = src[i + 2] << 8 | src[i + 3];
+    if (marker === 0xE1 && String.fromCharCode(...src.subarray(i + 4, i + 8)) === 'Exif') { app1 = src.slice(i, i + 2 + len); break; }
+    if (marker === 0xDA) break; i += 2 + len;
+  }
+  if (!app1) return blob;
+  const t = 10, le = app1[t] === 0x49, r16 = o => le ? app1[o] | app1[o + 1] << 8 : app1[o] << 8 | app1[o + 1];
+  const r32 = o => le ? (app1[o] | app1[o+1] << 8 | app1[o+2] << 16 | app1[o+3] << 24) >>> 0 : (app1[o] << 24 | app1[o+1] << 16 | app1[o+2] << 8 | app1[o+3]) >>> 0;
+  const ifd = t + r32(t + 4);
+  for (let k = 0, n = r16(ifd); k < n; k++) { const e = ifd + 2 + k * 12; if (r16(e) === 0x0112) { app1[e + 8] = le ? 1 : 0; app1[e + 9] = le ? 0 : 1; } }
+  const out = new Uint8Array(await blob.arrayBuffer());
+  return new Blob([out.subarray(0, 2), app1, out.subarray(2)], { type: blob.type });
+}
+
+export const exports = {
+  o: { w: 0, h: 0, crop: false, watermark: false, pos: 'bottom-right', size: .15, opacity: .85, metadata: true, type: 'image/jpeg', quality: .95, text: '', date: false, color: '#ffffff', space: 'srgb', textSize: .03, font: 'system-ui', intoDir: false, dir: '' },
+  source(file) { source = file; return this; },
+  resolution(w, h) { this.o.w = w; this.o.h = h; return this; },   // 0, 0 = original size
+  crop(on = true) { this.o.crop = on; return this; },
+  watermark(on = true) { this.o.watermark = on; return this; },
+  async loadwatermark(file) { wm?.close?.(); wm = await createImageBitmap(file); return this; },
+  position(p) { this.o.pos = p; return this; },  // top-left, top, top-right, left, center, right, bottom-left, bottom, bottom-right
+  size(s) { this.o.size = s; return this; },     // logo width as a fraction of the image width
+  opacity(a) { this.o.opacity = a; return this; },
+  text(t = '') { this.o.text = t; return this; },
+  date(on = true) { this.o.date = on; return this; },   // photo file date
+  textsize(s) { this.o.textSize = s; return this; },   // text height as a fraction of the image width
+  font(name = 'system-ui') { this.o.font = name; return this; },
+  exportintoDirectory(on = true) { this.o.intoDir = on; return this; }, // save straight into the folder, no dialog
+  exportDirectory(dir = '') { this.o.dir = dir; return this; },          // missing/empty = Documents/VJDY Official/Truescene/Exported
+  textcolor(c) { this.o.color = c; return this; },
+  colorspace(s = 'srgb') { this.o.space = s; return this; }, // srgb, display-p3, adobe-rgb, prophoto, colormatch, cmyk
+  metadata(keep = true) { this.o.metadata = keep; return this; },
+  format(type = 'image/jpeg', quality = .95) { this.o.type = type; this.o.quality = quality; return this; },
+
+  async preview(canvas, size = 600) { // same layout and watermark as the export, at preview size
+    const { bitmap, fullW } = await snapshot(size), k = bitmap.width / fullW;
+    const o = { ...this.o, w: this.o.w * k, h: this.o.h * k }, c = compose(bitmap, layout(bitmap.width, bitmap.height, o), o);
+    canvas.width = c.width; canvas.height = c.height; canvas.getContext('2d').drawImage(c, 0, 0); bitmap.close();
+  },
+  async render() {
+    const { bitmap } = await snapshot(), c = compose(bitmap, layout(bitmap.width, bitmap.height, this.o), this.o); bitmap.close();
+    const blob = await c.convertToBlob({ type: this.o.type, quality: this.o.quality });
+    return this.o.metadata ? withMetadata(blob) : blob;
+  },
+  async saveascopy(name) { // never overwrites the original
+    const ext = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' }[this.o.type], q = this.o.quality, conv = this.o.space !== 'srgb';
+    const base = name || (source ? source.name.replace(/\.[^.]+$/, '') : 'truescene');
+    if (conv) this.o.quality = 1; const blob = await this.render(); this.o.quality = q; // max quality before ICC conversion
+    const req = globalThis.require; // Electron with nodeIntegration: main process converts, encodes and saves
+    if (req) return req('electron').ipcRenderer.invoke('truescene:export', { name: `${base}_copy.${ext}`, ext,
+      data: new Uint8Array(await blob.arrayBuffer()), space: this.o.space, quality: Math.round(q * 100), metadata: this.o.metadata,
+      dir: this.o.intoDir ? (await import('./truescene-library.js')).resolveDir(this.o.dir) : null });
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `${base}_copy.${ext}`; a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  }
+};
+
+export function parseCube(text) {
+  let size = 0; const v = [];
+  for (const line of text.split(/\r?\n/)) {
+    const p = line.trim().split(/\s+/);
+    if (p[0] === 'LUT_3D_SIZE') size = +p[1];
+    else if (/^[-+\d.]/.test(p[0]) && p.length >= 3) v.push(+p[0], +p[1], +p[2]);
+  }
+  if (!size || v.length !== size ** 3 * 3) throw new Error('This .cube file is not a 3D LUT or is incomplete.');
+  return { size, data: new Float32Array(v) };
+}

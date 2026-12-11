@@ -1,0 +1,125 @@
+// TrueScene Studio — Curves editor (Global, Red, Green, Blue)
+// Points are [x, y] in 0..1 (x = input, y = output). The first and last points stay on the left and right edges.
+// The spline here must match curve() in truescene-worker.js so the drawn line is the line that gets rendered.
+
+const CHANNELS = [['master', 'Global', '#e6e4df'], ['r', 'Red', '#e04848'], ['g', 'Green', '#3fc85a'], ['b', 'Blue', '#4a78f0']];
+const DEFAULT = () => ({ master: [[0, 0], [1, 1]], r: [[0, 0], [1, 1]], g: [[0, 0], [1, 1]], b: [[0, 0], [1, 1]] });
+const MAX_POINTS = 12, MIN_GAP = 0.01, STEP = 1 / 255;
+const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+
+// Monotone cubic spline, same math as the worker: returns n samples across x = 0..1
+export function sampleCurve(pts, n = 256) {
+  pts = [...pts].sort((a, b) => a[0] - b[0]); const k = pts.length, out = new Float32Array(n);
+  if (k < 2) { for (let i = 0; i < n; i++) out[i] = i / (n - 1); return out; }
+  const dx = [], s = [], m = new Array(k);
+  for (let i = 0; i < k - 1; i++) { dx[i] = pts[i + 1][0] - pts[i][0]; s[i] = dx[i] > 1e-6 ? (pts[i + 1][1] - pts[i][1]) / dx[i] : 0; }
+  m[0] = s[0]; m[k - 1] = s[k - 2];
+  for (let i = 1; i < k - 1; i++) m[i] = s[i - 1] * s[i] <= 0 ? 0 : (s[i - 1] + s[i]) / 2;
+  for (let i = 0; i < k - 1; i++) {
+    if (Math.abs(s[i]) < 1e-9) { m[i] = 0; m[i + 1] = 0; continue; }
+    const a = m[i] / s[i], b = m[i + 1] / s[i], h = a * a + b * b;
+    if (h > 9) { const t = 3 / Math.sqrt(h); m[i] = t * a * s[i]; m[i + 1] = t * b * s[i]; } }
+  for (let i = 0, j = 0; i < n; i++) { const x = i / (n - 1);
+    while (j < k - 2 && x > pts[j + 1][0]) j++;
+    const d = dx[j] || 1e-6, t = clamp((x - pts[j][0]) / d, 0, 1), t2 = t * t, t3 = t2 * t;
+    out[i] = clamp((2*t3 - 3*t2 + 1) * pts[j][1] + (t3 - 2*t2 + t) * d * m[j] + (-2*t3 + 3*t2) * pts[j + 1][1] + (t3 - t2) * d * m[j + 1], 0, 1); }
+  return out;
+}
+
+// Curves panel: channel tabs, an SVG graph, numeric Input/Output boxes, and keyboard editing.
+// Mouse: click empty space to add a point, drag to move, double-click a point to remove it.
+// Keyboard (when the graph is focused): arrows nudge (Shift = 10x), Delete removes, Escape deselects.
+export function curveEditor(el, send) {
+  let curves = DEFAULT(), ch = 'master', sel = -1, dragging = false;
+  const color = () => CHANNELS.find(c => c[0] === ch)[2];
+  const list = () => curves[ch];
+
+  el.innerHTML = `
+    <div class="tabs">${CHANNELS.map(([k, n]) => `<button data-ch="${k}">${n}</button>`).join('')}</div>
+    <svg class="curve" viewBox="0 0 256 256" tabindex="0" aria-label="Curve graph"
+      style="width:100%;aspect-ratio:1;display:block;background:#111;border-radius:6px;touch-action:none;cursor:crosshair;color:var(--muted)"></svg>
+    <div class="row"><span>Input</span><input class="num in" type="number" min="0" max="255" step="1" disabled></div>
+    <div class="row"><span>Output</span><input class="num out" type="number" min="0" max="255" step="1" disabled></div>
+    <div class="bar" style="margin:6px 0 2px"><button class="rm" disabled>Remove point</button><button class="reset">Reset channel</button></div>
+    <p class="hint" style="color:var(--muted);font-size:11px;margin:4px 0">Click to add · drag to move · double-click or Delete to remove · arrows nudge</p>`;
+
+  const svg = el.querySelector('svg'), inBox = el.querySelector('.in'), outBox = el.querySelector('.out'), rm = el.querySelector('.rm');
+  const X = x => x * 256, Y = y => 256 - y * 256;
+
+  function draw() {
+    const pts = list(), c = color(); let s = '';
+    for (let i = 1; i < 4; i++) s += `<line x1="${i * 64}" y1="0" x2="${i * 64}" y2="256" stroke="rgba(255,255,255,.12)"/>`
+      + `<line x1="0" y1="${i * 64}" x2="256" y2="${i * 64}" stroke="rgba(255,255,255,.12)"/>`;
+    s += `<line x1="0" y1="256" x2="256" y2="0" stroke="rgba(255,255,255,.22)" stroke-dasharray="4 4"/>`; // no change
+    const samples = sampleCurve(pts, 64);
+    s += `<polyline fill="none" stroke="${c}" stroke-width="2" points="${Array.from(samples, (y, i) => `${i * 256 / 63},${Y(y)}`).join(' ')}"/>`;
+    pts.forEach(([x, y], i) => {
+      s += `<circle data-i="${i}" cx="${X(x)}" cy="${Y(y)}" r="${i === sel ? 6 : 4.5}" fill="${i === sel ? c : '#111'}" stroke="${c}" stroke-width="2" style="cursor:grab"/>`; });
+    svg.innerHTML = s;
+    el.querySelectorAll('.tabs button').forEach(b => b.classList.toggle('on', b.dataset.ch === ch));
+    const has = sel >= 0;
+    inBox.disabled = outBox.disabled = !has;
+    inBox.value = has ? Math.round(pts[sel][0] * 255) : '';
+    outBox.value = has ? Math.round(pts[sel][1] * 255) : '';
+    rm.disabled = !has || sel === 0 || sel === pts.length - 1;  // edge points can't be removed
+  }
+
+  function commit() { draw(); send({ curves: structuredClone(curves) }); }
+
+  function move(i, p) {
+    const pts = list(), last = pts.length - 1;
+    let x = clamp(p.x, 0, 1), y = clamp(p.y, 0, 1);
+    if (i === 0) x = 0; else if (i === last) x = 1;
+    else { const lo = pts[i - 1][0] + MIN_GAP, hi = pts[i + 1][0] - MIN_GAP; x = lo <= hi ? clamp(x, lo, hi) : pts[i][0]; }
+    pts[i] = [x, y];
+  }
+
+  function add(p) {
+    const pts = list(); if (pts.length >= MAX_POINTS) return -1;
+    const x = clamp(p.x, MIN_GAP, 1 - MIN_GAP), near = pts.findIndex(q => Math.abs(q[0] - x) < MIN_GAP);
+    if (near > 0) return near;              // a point is already there: select it instead
+    const k = pts.findIndex(q => q[0] > x);
+    pts.splice(k, 0, [x, clamp(p.y, 0, 1)]); return k;
+  }
+
+  function remove(i) {
+    const pts = list();
+    if (i <= 0 || i >= pts.length - 1) return;
+    pts.splice(i, 1); sel = -1; commit();
+  }
+
+  const local = e => { const r = svg.getBoundingClientRect(); return { x: (e.clientX - r.left) / r.width, y: 1 - (e.clientY - r.top) / r.height }; };
+  const hitIndex = e => { const v = e.target.getAttribute && e.target.getAttribute('data-i'); return v == null ? -1 : +v; };
+
+  svg.addEventListener('pointerdown', e => {
+    svg.focus(); const hit = hitIndex(e);
+    if (hit >= 0) sel = hit;
+    else { const k = add(local(e)); if (k < 0) return; sel = k; }
+    dragging = true; svg.setPointerCapture(e.pointerId); commit();
+  });
+  svg.addEventListener('pointermove', e => { if (dragging && sel >= 0) { move(sel, local(e)); commit(); } });
+  svg.addEventListener('pointerup', () => { dragging = false; });
+  svg.addEventListener('dblclick', e => { const i = hitIndex(e); if (i >= 0) remove(i); });
+
+  svg.addEventListener('keydown', e => {
+    if (sel < 0 && !['Delete', 'Backspace'].includes(e.key)) return;
+    const big = e.shiftKey ? 10 : 1, pts = list(), p = sel >= 0 ? pts[sel] : null;
+    const moves = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] }[e.key];
+    if (moves && p) { e.preventDefault(); move(sel, { x: p[0] + moves[0] * STEP * big, y: p[1] + moves[1] * STEP * big }); commit(); }
+    else if ((e.key === 'Delete' || e.key === 'Backspace') && sel >= 0) { e.preventDefault(); remove(sel); }
+    else if (e.key === 'Escape') { sel = -1; draw(); }
+  });
+
+  // Numeric boxes: 0-255 like Photoshop/Lightroom readouts
+  inBox.addEventListener('change', () => { if (sel >= 0) { move(sel, { x: +inBox.value / 255, y: list()[sel][1] }); commit(); } });
+  outBox.addEventListener('change', () => { if (sel >= 0) { move(sel, { x: list()[sel][0], y: +outBox.value / 255 }); commit(); } });
+  [inBox, outBox].forEach(b => b.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === 'Escape') b.blur(); }));
+
+  el.querySelectorAll('.tabs button').forEach(b => b.onclick = () => { ch = b.dataset.ch; sel = -1; draw(); });
+  rm.onclick = () => remove(sel);
+  el.querySelector('.reset').onclick = () => { curves[ch] = DEFAULT()[ch]; sel = -1; commit(); };
+
+  draw();
+  // Called by the page when a photo's saved edits are restored (or reset to defaults for a new photo)
+  return { load(p) { curves = { ...DEFAULT(), ...(p.curves || {}) }; sel = -1; draw(); } };
+}

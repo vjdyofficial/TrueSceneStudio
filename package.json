@@ -1,0 +1,62 @@
+{
+  "name": "vjdyofficial-truescene",
+  "version": "26.12.09.23",
+  "appId": "io.github.vjdyofficial.media.truescene",
+  "productName": "TrueScene Studio",
+  "description": "TrueScene Studio - Realtime Digital Media Workstation",
+  "displayName": "TrueScene Studio",
+  "author": "VJDY Official Pictures",
+  "license": "Apache-2.0",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "build": "electron-builder --win"
+  },
+  "build": {
+    "appId": "io.github.vjdyofficial.media.truescene",
+    "productName": "TrueScene Studio",
+    "icon": "icons/icon.ico",
+    "asar": false,
+    "files": [
+      "**/*"
+    ],
+    "win": {
+      "icon": "icons/icon.ico",
+      "fileAssociations": [
+        {
+          "ext": "nef",
+          "name": "TrueScene Nikon Camera Image Raw",
+          "description": "TrueScene Nikon Camera Image Raw",
+          "icon": "icons/fileformat/iconfile_image.ico",
+          "role": "Editor"
+        },
+        {
+          "ext": "dng",
+          "name": "TrueScene Common Image Raw",
+          "description": "TrueScene Common Image Raw",
+          "icon": "icons/fileformat/iconfile_image.ico",
+          "role": "Editor"
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": false,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Sound Effects Studio",
+      "artifactName": "sfxstudio-setup.exe",
+      "runAfterFinish": true,
+      "deleteAppDataOnUninstall": false
+    }
+  },
+  "dependencies": {
+    "@mediapipe/tasks-vision": "^1.3.0",
+    "libraw-wasm": "^1.6.0",
+    "sharp": "^0.35.6"
+  },
+  "devDependencies": {
+    "electron": "^45.7.0"
+  }
+}

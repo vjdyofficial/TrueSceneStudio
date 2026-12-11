@@ -1,0 +1,558 @@
+const { app, BrowserWindow, Menu, shell } = require("electron");
+
+const { ipcMain, dialog } = require("electron");
+const path = require("path");
+const { noDeprecation } = require("process");
+const sharp = require("sharp");
+const fs = require("fs");
+
+const ICC = {
+  "display-p3": "p3",
+  cmyk: "cmyk",
+  srgb: path.join(__dirname, "profiles", "sRGB-v2-magic.icc"),
+  "adobe-rgb": path.join(__dirname, "profiles", "AdobeRGB1998.icc"),
+  prophoto: path.join(__dirname, "profiles", "ProPhoto-v2-magic.icc"),
+  rec2020: path.join(__dirname, "profiles", "Rec2020-v2-magic.icc"),
+  colormatch: path.join(__dirname, "profiles", "ColorMatchRGB.icc"),
+};
+
+const packageJson = JSON.parse(
+  fs.readFileSync(path.join(__dirname, "package.json")),
+);
+const electronVersion = process.versions.electron;
+const electronBuilderVersion =
+  packageJson.devDependencies?.["electron-builder"] || "Not found";
+const buildID = 2601251556; // YYMMDDHHMM format
+const appVersion = app.getVersion();
+const chromiumVersion = process.versions.chrome;
+const nodeVersion = process.versions.node;
+let splashWindowClose = false;
+
+ipcMain.handle(
+  "truescene:export",
+  async (e, { name, ext, data, space, quality, metadata }) => {
+    if (space === "cmyk") {
+      ext = "jpg";
+      name = name.replace(/\.\w+$/, ".jpg");
+    } // CMYK only works in JPG
+    const win = BrowserWindow.fromWebContents(e.sender);
+    const { canceled, filePath } = await dialog.showSaveDialog(win, {
+      defaultPath: name,
+      filters: [
+        {
+          name: ext.toUpperCase(),
+          extensions: ext === "jpg" ? ["jpg", "jpeg"] : [ext],
+        },
+      ],
+    });
+    if (canceled) return null;
+    let img = sharp(Buffer.from(data));
+    if (metadata) img = img.keepExif();
+    if (space !== "srgb") img = img.withIccProfile(ICC[space]);
+    img =
+      ext === "png"
+        ? img.png()
+        : img.jpeg({ quality, chromaSubsampling: "4:4:4" });
+    await img.toFile(filePath);
+    return filePath;
+  },
+);
+
+let mainWindow;
+let aboutWindow = [];
+
+const ABOUTAPP = (event) => {
+  if (aboutWindow[0]) {
+    return;
+  }
+  // Center the aboutWindow[0] based on mainWindow's position and size
+  const mainBounds = mainWindow.getBounds();
+  const aboutWidth = 800;
+  const aboutHeight = 700;
+  const x = mainBounds.x + Math.round((mainBounds.width - aboutWidth) / 2);
+  const y = mainBounds.y + Math.round((mainBounds.height - aboutHeight) / 2);
+
+  aboutWindow[0] = new BrowserWindow({
+    width: aboutWidth,
+    minWidth: aboutWidth,
+    maxWidth: aboutWidth,
+    height: aboutHeight,
+    minHeight: aboutHeight,
+    maxHeight: 700,
+    x,
+    y,
+    title: "About",
+    icon: path.join(__dirname, "icon.png"),
+    parent: mainWindow, // Make it a child of mainWindow
+    modal: true, // This blocks interaction with mainWindow
+    maximizable: false, // 🚫 no maximize button
+    minimizable: false,
+    skipTaskbar: false,
+    closable: true,
+    show: false,
+    autoHideMenuBar: true,
+    webPreferences: {
+      contextIsolation: false,
+      nodeIntegration: true,
+      // devTools: !app.isPackaged
+    },
+  });
+
+  // aboutWindow[0].webContents.openDevTools();
+
+  aboutWindow[0].loadFile("about.html");
+
+  // Cleanup reference when closed
+  aboutWindow[0].on("closed", () => {
+    aboutWindow[0] = null;
+  });
+
+  // aboutWindow[0].webContents.openDevTools({});
+
+  // 🧠 Intercept any attempt to open a new window (target="_blank", etc.)
+  aboutWindow[0].webContents.setWindowOpenHandler(({ url }) => {
+    shell.openExternal(url); // Open in default browser
+    return { action: "deny" }; // Prevent Electron from opening it internally
+  });
+
+  // 🚫 Prevent navigation to external sites inside the same window
+  aboutWindow[0].webContents.on("will-navigate", (event, url) => {
+    if (url !== mainWindow.webContents.getURL()) {
+      event.preventDefault();
+      shell.openExternal(url);
+    }
+  });
+
+  aboutWindow[0].webContents.on("before-input-event", (event, input) => {
+    if (input.key === "Escape") {
+      aboutWindow[0].close();
+    }
+  });
+
+  aboutWindow[0].webContents.on("did-finish-load", (e) => {
+    aboutWindow[0].webContents.send(
+      "sendInfo",
+      electronBuilderVersion,
+      appVersion,
+      chromiumVersion,
+      electronVersion,
+      nodeVersion,
+      buildID,
+    );
+    aboutWindow[0].show();
+  });
+};
+
+const ABOUTELECTRON = (event) => {
+  if (aboutWindow[1]) {
+    return;
+  }
+  // Center the aboutWindow[1] based on mainWindow's position and size
+  const mainBounds = mainWindow.getBounds();
+  const aboutWidth = 800;
+  const aboutHeight = 700;
+  const x = mainBounds.x + Math.round((mainBounds.width - aboutWidth) / 2);
+  const y = mainBounds.y + Math.round((mainBounds.height - aboutHeight) / 2);
+
+  aboutWindow[1] = new BrowserWindow({
+    width: aboutWidth,
+    minWidth: aboutWidth,
+    maxWidth: aboutWidth,
+    height: aboutHeight,
+    minHeight: aboutHeight,
+    maxHeight: 700,
+    x,
+    y,
+    title: "About",
+    icon: path.join(__dirname, "icon.png"),
+    parent: mainWindow, // Make it a child of mainWindow
+    modal: true, // This blocks interaction with mainWindow
+    maximizable: false, // 🚫 no maximize button
+    minimizable: false,
+    skipTaskbar: false,
+    closable: true,
+    show: false,
+    autoHideMenuBar: true,
+    webPreferences: {
+      contextIsolation: false,
+      nodeIntegration: true,
+      // devTools: !app.isPackaged
+    },
+  });
+
+  // aboutWindow[1].webContents.openDevTools();
+
+  aboutWindow[1].loadFile("aboutelectron.html");
+
+  // Cleanup reference when closed
+  aboutWindow[1].on("closed", () => {
+    aboutWindow[1] = null;
+  });
+
+  // aboutWindow[1].webContents.openDevTools({});
+
+  // 🧠 Intercept any attempt to open a new window (target="_blank", etc.)
+  aboutWindow[1].webContents.setWindowOpenHandler(({ url }) => {
+    shell.openExternal(url); // Open in default browser
+    return { action: "deny" }; // Prevent Electron from opening it internally
+  });
+
+  // 🚫 Prevent navigation to external sites inside the same window
+  aboutWindow[1].webContents.on("will-navigate", (event, url) => {
+    if (url !== mainWindow.webContents.getURL()) {
+      event.preventDefault();
+      shell.openExternal(url);
+    }
+  });
+
+  aboutWindow[1].webContents.on("before-input-event", (event, input) => {
+    if (input.key === "Escape") {
+      aboutWindow[1].close();
+    }
+  });
+
+  aboutWindow[1].webContents.on("did-finish-load", (e) => {
+    aboutWindow[1].webContents.send(
+      "sendInfo",
+      electronBuilderVersion,
+      appVersion,
+      chromiumVersion,
+      electronVersion,
+      nodeVersion,
+      buildID,
+    );
+    aboutWindow[1].show();
+  });
+};
+
+function createWindow() {
+  mainWindow = new BrowserWindow({
+    width: 1400,
+    height: 900,
+    show: false,
+    title: "TrueScene Studio",
+    backgroundColor: "#1c1d1f",
+    webPreferences: {
+      contextIsolation: false,
+      noDeprecation: true,
+      nodeIntegration: true,
+      nodeIntegrationInWorker: true,
+    },
+  });
+
+  const menu = Menu.buildFromTemplate([
+    {
+      label: "File",
+      submenu: [
+        {
+          label: "Exit",
+          accelerator: "Alt+F4",
+          click: () => app.quit(),
+        },
+        {
+          label: "Import Image...",
+          click: async () => {
+            const { canceled, filePaths } = await dialog.showOpenDialog(mainWindow, {
+              title: "Import Image",
+              properties: ["openFile"],
+              filters: [
+                {
+                  name: "Images",
+                  extensions: [...SUPPORTED_IMAGEFILES, ...SUPPORTED_RAWIMAGEFILES],
+                },
+              ],
+            });
+
+            if (!canceled && filePaths[0]) {
+              handleFile(filePaths[0]);
+            }
+          },
+        },
+        {
+          label: "Setup Library",
+          click: async () => {
+            const { canceled, filePaths } = await dialog.showOpenDialog(mainWindow, {
+              title: "Setup Library",
+              properties: ["openDirectory", "createDirectory"],
+            });
+
+            if (!canceled && filePaths[0]) {
+              const libraryPath = filePaths[0];
+              fs.mkdirSync(libraryPath, { recursive: true });
+              settings.libraryPath = libraryPath;
+              saveSettings(settings);
+              mainWindow.webContents.send("library-setup", libraryPath);
+            }
+          },
+        },
+      ],
+    },
+    {
+      label: "About",
+      submenu: [
+        {
+          label: "About App",
+          click: () => ABOUTAPP(),
+        },
+        {
+          label: "About Electron",
+          click: () => ABOUTELECTRON(),
+        },
+      ],
+    },
+  ]);
+
+  Menu.setApplicationMenu(menu);
+}
+
+function createSplash() {
+  console.log("Initiating App... Please wait...");
+  return new Promise((resolve) => {
+    splashWindow = new BrowserWindow({
+      title: "APLoading Screen",
+      width: 800,
+      height: 400,
+      backgroundColor: "#00000000",
+      icon: path.join(__dirname, "icon.png"),
+      minimizable: false,
+      parent: mainWindow,
+      modal: true, // start non-modal
+      resizable: false,
+      show: false,
+      titleBarStyle: "hidden",
+      titleBarOverlay: {
+        color: "#00000000",
+        symbolColor: "#ffffff",
+        height: 46,
+      },
+      autoHideMenuBar: true,
+      skipTaskbar: false,
+      webPreferences: {
+        backgroundThrottling: false,
+        contextIsolation: false,
+        nodeIntegration: true,
+        devTools: false,
+        preload: path.join(__dirname, "preload.js"),
+      },
+    });
+    splashWindow.loadFile("splash.html");
+
+    splashWindow.on("close", (e) => {
+      e.preventDefault();
+      if (!splashWindowClose) {
+        app.exit(0);
+      }
+    });
+
+    splashWindow.webContents.once("did-finish-load", () => {
+      splashWindow.show();
+      createWindows();
+      console.log("Initiated.");
+      resolve(); // ← THIS is what await waits for
+    });
+  });
+}
+
+function delay(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+const settingsPath = path.join(
+  app.getPath("appData"),
+  "TrueScene Studio",
+  "settings.json",
+);
+let forceAcrylicWindow = false;
+
+// ✅ Load settings
+function loadSettings() {
+  try {
+    return JSON.parse(fs.readFileSync(settingsPath, "utf8"));
+  } catch {
+    return {}; // default
+  }
+}
+
+// ✅ Save settings
+function saveSettings(settings) {
+  fs.writeFileSync(settingsPath, JSON.stringify(settings, null, 2));
+}
+
+// Load settings before app ready
+const settings = loadSettings();
+
+function loadWindowBounds() {
+  // Load window bounds from settings if available
+  if (settings.windowBounds) {
+    mainWindow.setBounds(settings.windowBounds);
+  }
+
+  if (settings.windowMaximized) {
+    mainWindow.maximize();
+  } else {
+    mainWindow.show();
+  }
+
+  function saveWindowBounds() {
+    if (!mainWindow.isMaximized()) {
+      settings.windowBounds = mainWindow.getBounds();
+      saveSettings(settings);
+    }
+  }
+
+  mainWindow.on("moved", saveWindowBounds);
+  mainWindow.on("resized", saveWindowBounds);
+
+  mainWindow.on("maximize", () => {
+    settings.windowMaximized = true;
+    saveSettings(settings);
+  });
+
+  mainWindow.on("unmaximize", () => {
+    settings.windowMaximized = false;
+    settings.windowBounds = mainWindow.getBounds();
+    saveSettings(settings);
+  });
+}
+
+function handleFile(filePath) {}
+
+let SUPPORTED_RAWIMAGEFILES = [
+  "dng",
+  "nef",
+  "nrw",
+  "cr2",
+  "cr3",
+  "crw",
+  "arw",
+  "raf",
+  "orf",
+  "rw2",
+  "pef",
+  "srw",
+  "raw",
+  "rwl",
+  "3fr",
+  "iiq",
+];
+let SUPPORTED_IMAGEFILES = [
+  "jpg",
+  "jpeg",
+  "png",
+  "gif",
+  "bmp",
+  "heif",
+  "avif",
+  "webp",
+  "apng",
+];
+
+function detectFileSupport(arg) {
+  return (
+    SUPPORTED_IMAGEFILES.some((ext) => arg.toLowerCase().endsWith(ext)) ||
+    SUPPORTED_RAWIMAGEFILES.some((ext) => arg.toLowerCase().endsWith(ext))
+  );
+}
+
+function fileExecute(listArg) {
+  const file = listArg.find(
+    (arg) => typeof arg === "string" && detectFileSupport(arg),
+  );
+  if (file) {
+    handleFile(file);
+  }
+}
+
+async function createWindows() {
+  await delay(1000);
+  splashWindow.webContents.send("onload", "Loading workspace...");
+  mainWindow.loadFile("truescene.html");
+  loadWindowBounds();
+}
+
+const gotTheLock = app.requestSingleInstanceLock();
+
+if (!gotTheLock) {
+  app.quit(); // Another instance is already running
+} else {
+  let firstFile;
+
+  app.on("ready", () => {
+    // First instance
+    const listArg = process.argv.slice(1); // argv for first instance
+    console.log(listArg);
+    firstFile = listArg;
+  });
+
+  app.on("second-instance", (event, argv, workingDirectory) => {
+    const listArg = Array.isArray(argv) ? argv.slice(1) : [argv];
+    fileExecute(listArg);
+
+    if (!mainWindow) return;
+
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.focus(); // sets focus
+  });
+
+  app.whenReady().then(async () => {
+    createWindow();
+
+    mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+      // 🟢 FILE LINK
+      if (url.startsWith("file://")) {
+        const filePath = fileURLToPath(url);
+        handleFile(filePath); // sync trigger is OK
+        return { action: "deny" };
+      }
+
+      // 🟡 HTTP / HTTPS LINK
+      if (url.startsWith("http://") || url.startsWith("https://")) {
+        // Run async logic AFTER denying the popup
+        setImmediate(async () => {
+          shell.openExternal(url);
+        });
+        return { action: "deny" };
+      }
+
+      return { action: "deny" };
+    });
+
+    mainWindow.webContents.once("did-finish-load", async () => {
+      splashWindowClose = true;
+
+      setTimeout(() => {
+        splashWindow.destroy();
+
+        const file = firstFile.find(
+          (arg) => typeof arg === "string" && detectFileSupport(arg),
+        );
+
+        if (file) {
+          handleFile(file);
+        }
+
+        /*
+      if (settings.firsttime) {
+        createWelcome();
+      } 
+      */
+      }, 3500);
+
+      const gpuInfo = await app.getGPUInfo("basic");
+      const hasGPU =
+        gpuInfo && gpuInfo.auxAttributes && gpuInfo.auxAttributes.glRenderer;
+
+      // Send status to renderer
+      mainWindow.webContents.send("gpu-acceleration-support", !!hasGPU);
+    });
+
+    await createSplash();
+  });
+}
+
+app.on("window-all-closed", () => {
+  if (process.platform !== "darwin") app.quit();
+});
+app.on("activate", () => {
+  if (BrowserWindow.getAllWindows().length === 0) createWindow();
+});
