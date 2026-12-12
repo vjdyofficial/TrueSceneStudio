@@ -1,9 +1,9 @@
 {
   "name": "vjdyofficial-truescene",
   "version": "26.12.09.23",
-  "appId": "io.github.vjdyofficial.media.truescene",
+  "appId": "app.vjdyofficial.media.truescene",
   "productName": "TrueScene Studio",
-  "description": "TrueScene Studio - Realtime Digital Media Workstation",
+  "description": "TrueScene Studio - Photo Manipulation, Color Grade and LUT Creator.",
   "displayName": "TrueScene Studio",
   "author": "VJDY Official Pictures",
   "license": "Apache-2.0",
@@ -24,6 +24,13 @@
       "icon": "icons/icon.ico",
       "fileAssociations": [
         {
+          "ext": "dng",
+          "name": "TrueScene Digital Negative Raw",
+          "description": "TrueScene Digital Negative Raw",
+          "icon": "icons/fileformat/iconfile_image.ico",
+          "role": "Editor"
+        },
+        {
           "ext": "nef",
           "name": "TrueScene Nikon Camera Image Raw",
           "description": "TrueScene Nikon Camera Image Raw",
@@ -31,9 +38,100 @@
           "role": "Editor"
         },
         {
-          "ext": "dng",
-          "name": "TrueScene Common Image Raw",
-          "description": "TrueScene Common Image Raw",
+          "ext": "nrw",
+          "name": "TrueScene Nikon Raw",
+          "description": "TrueScene Nikon Raw",
+          "icon": "icons/fileformat/iconfile_image.ico",
+          "role": "Editor"
+        },
+        {
+          "ext": "cr2",
+          "name": "TrueScene Canon Camera Raw",
+          "description": "TrueScene Canon Camera Raw",
+          "icon": "icons/fileformat/iconfile_image.ico",
+          "role": "Editor"
+        },
+        {
+          "ext": "cr3",
+          "name": "TrueScene Canon Camera Raw",
+          "description": "TrueScene Canon Camera Raw",
+          "icon": "icons/fileformat/iconfile_image.ico",
+          "role": "Editor"
+        },
+        {
+          "ext": "crw",
+          "name": "TrueScene Canon Camera Raw",
+          "description": "TrueScene Canon Camera Raw",
+          "icon": "icons/fileformat/iconfile_image.ico",
+          "role": "Editor"
+        },
+        {
+          "ext": "arw",
+          "name": "TrueScene Sony Camera Raw",
+          "description": "TrueScene Sony Camera Raw",
+          "icon": "icons/fileformat/iconfile_image.ico",
+          "role": "Editor"
+        },
+        {
+          "ext": "raf",
+          "name": "TrueScene Fujifilm Raw",
+          "description": "TrueScene Fujifilm Raw",
+          "icon": "icons/fileformat/iconfile_image.ico",
+          "role": "Editor"
+        },
+        {
+          "ext": "orf",
+          "name": "TrueScene Olympus Raw",
+          "description": "TrueScene Olympus Raw",
+          "icon": "icons/fileformat/iconfile_image.ico",
+          "role": "Editor"
+        },
+        {
+          "ext": "rw2",
+          "name": "TrueScene Panasonic Raw",
+          "description": "TrueScene Panasonic Raw",
+          "icon": "icons/fileformat/iconfile_image.ico",
+          "role": "Editor"
+        },
+        {
+          "ext": "pef",
+          "name": "TrueScene Pentax Raw",
+          "description": "TrueScene Pentax Raw",
+          "icon": "icons/fileformat/iconfile_image.ico",
+          "role": "Editor"
+        },
+        {
+          "ext": "srw",
+          "name": "TrueScene Samsung Raw",
+          "description": "TrueScene Samsung Raw",
+          "icon": "icons/fileformat/iconfile_image.ico",
+          "role": "Editor"
+        },
+        {
+          "ext": "raw",
+          "name": "TrueScene Raw Image",
+          "description": "TrueScene Raw Image",
+          "icon": "icons/fileformat/iconfile_image.ico",
+          "role": "Editor"
+        },
+        {
+          "ext": "rwl",
+          "name": "TrueScene Leica Raw",
+          "description": "TrueScene Leica Raw",
+          "icon": "icons/fileformat/iconfile_image.ico",
+          "role": "Editor"
+        },
+        {
+          "ext": "3fr",
+          "name": "TrueScene Hasselblad Raw",
+          "description": "TrueScene Hasselblad Raw",
+          "icon": "icons/fileformat/iconfile_image.ico",
+          "role": "Editor"
+        },
+        {
+          "ext": "iiq",
+          "name": "TrueScene Phase One Raw",
+          "description": "TrueScene Phase One Raw",
           "icon": "icons/fileformat/iconfile_image.ico",
           "role": "Editor"
         }
@@ -45,8 +143,8 @@
       "allowToChangeInstallationDirectory": false,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "Sound Effects Studio",
-      "artifactName": "sfxstudio-setup.exe",
+      "shortcutName": "TrueScene Studio",
+      "artifactName": "truescene-setup.exe",
       "runAfterFinish": true,
       "deleteAppDataOnUninstall": false
     }
@@ -57,6 +155,7 @@
     "sharp": "^0.35.6"
   },
   "devDependencies": {
-    "electron": "^45.7.0"
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0"
   }
 }

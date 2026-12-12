@@ -147,14 +147,18 @@
   }
 
   // Setup the library
-  async function functionLibrary(container, options = {}) {
+  async function functionLibrary(container, options = {}, filePath = "") {
     root = container;
     root.classList.add("lib");
     root.replaceChildren();
     lists.clear();
     onOpen = options.onOpen || onOpen;
     Object.assign(ICONS, options.icons); // your own icon paths
-    return useFoldertoLibrary(PICTURES, "Pictures");
+    if (filePath === "") {
+      return useFoldertoLibrary(PICTURES, "Pictures", PICTURES);
+    } else {
+      return useFoldertoLibrary(filePath, "Custom Library");
+    }
   }
 
   Object.assign(window, { scanFolders, functionLibrary, useFoldertoLibrary });

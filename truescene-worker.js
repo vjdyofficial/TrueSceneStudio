@@ -46,6 +46,11 @@ const D = {
   halation: 0,
   texture: 0,
   grain: 0,
+  duo: 0,
+  duoBal: 0,
+  duoCon: 0,
+  duoShadow: "#1b1f5e",
+  duoHigh: "#ffd27a",
   vignette: 0,
   dehaze: 0,
   glowSize: 0.5,
@@ -222,7 +227,7 @@ void main(){float a=amt(v);
  o=vec4(mix(c,acc/ws,a),1);}`;
 // Final pass: perspective, sharpen and shader effects (not in .cube)
 const FX = `uniform sampler2D uSrc,uBlur,uBloomT,uHalT,uGlowT,uTexT,uDehT;uniform mat3 uH;uniform vec2 uRes;
-uniform float uSharp,uGlow,uTex,uGrain,uVig,uDehaze,uBloom,uHal,uHalGL,uHalDst,uHalShift,uCA,uCAFall,uCABal,uCAAna,uGrainSz,uVigSz,uVigFe;
+uniform float uSharp,uGlow,uTex,uGrain,uVig,uDehaze,uBloom,uHal,uHalGL,uHalDst,uHalShift,uCA,uCAFall,uCABal,uCAAna,uGrainSz,uVigSz,uVigFe,uDuo,uDuoBal,uDuoCon;uniform vec3 uDuoA,uDuoB;
 uniform vec3 uHalCol;uniform vec4 uSel[8],uSelA[8]; // sel: x,y,radius,active  adj: bright,contrast,sat,structure
 float hash(vec2 p){return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453);}
 void main(){
@@ -247,6 +252,7 @@ void main(){
  float hd=1.-smoothstep(uHalDst-.15,uHalDst+.15,luma(c));   // tones that receive halation
  c+=uHalCol*(luma(texture(uHalT,uv).rgb)*hd+uHalShift*.1)*uHal*3.*mix(.4+1.2*hash(uv*uRes+7.),1.,uHalGL);
  c=1.-(1.-c)*(1.-texture(uGlowT,uv).rgb*uGlow*.5);
+ c=mix(c,mix(uDuoA,uDuoB,clamp((luma(c)-.5)*(1.+uDuoCon*2.)+.5+uDuoBal*.5,0.,1.)),uDuo);
  c*=max(0.,1.+uVig*smoothstep(uVigSz,uVigSz+uVigFe+1e-3,length(r)*1.414));
  c+=(hash(floor(uv*uRes/uGrainSz))-.5)*uGrain*.15;
  o=vec4(clamp(c,0.,1.),1);}`;
@@ -540,6 +546,7 @@ function drawBands(pr, out, texs, uni) {
   }
   gl.disable(gl.SCISSOR_TEST);
 }
+const rgb = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
 function render() {
   dirty = false;
   lastRender = performance.now();
@@ -647,6 +654,8 @@ function render() {
       uGlow: P.glow,
       uTex: P.texture,
       uGrain: P.grain,
+      uDuo: P.duo, uDuoBal: P.duoBal, uDuoCon: P.duoCon,
+      uDuoA: rgb(P.duoShadow), uDuoB: rgb(P.duoHigh),
       uVig: P.vignette,
       uDehaze: P.dehaze,
       uBloom: P.bloom * on("bloom"),

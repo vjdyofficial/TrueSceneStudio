@@ -9,11 +9,10 @@
 <link rel="stylesheet" href="styles-light.css">
 <link rel="stylesheet" href="truescene-component.css">
 <link rel="stylesheet" href="library.css">
-<script src="index.js"></script>
 </head>
 <body>
-  <nav id="library">
-    <input type="file" id="pickFolder" webkitdirectory hidden>
+  <nav id="leftside">
+    <div id="library"></div>
     <script src="./library.js"></script>
     <script>
       functionLibrary(document.getElementById("library"), {
@@ -24,6 +23,7 @@
       // add another folder as its own list
       // useFoldertoLibrary("D:/Photos/Trip");
     </script>
+    <div id="librarycustom"></div>
   </nav>
 <div id="stage">
   <div style="position:relative;margin:0 auto 8px" id="ciemonitor">
@@ -103,6 +103,7 @@ const PANELS = {
   Selective: [],
   Detail: [['sharpen','Sharpen / blur',-1,1]],
   Effects: [
+    ['duo','Duotone',0,1,0,'Duotone'], ['duoBal','Balance',-1,1,0], ['duoCon','Contrast',0,1,0],
     ['noise','Noise reduction',0,1,0,'Noise reduction'], ['noiseColor','Color noise',0,1,.5],
     ['glow','Glow',0,1,0,'Glow'], ['glowSize','Size',0,1,.5],
     ['texture','Texture',-1,1,0,'Texture'], ['texSize','Size',0,1,.5],
@@ -257,6 +258,11 @@ ex.innerHTML = `<summary>Export</summary>
   <label class="row"><span>Text</span><input id="exText" type="text" placeholder="© Your name"></label>
   <label class="row"><span>Date</span><input id="exDate" type="checkbox"></label>
   <label class="row"><span>Font</span><input id="exFont" type="text" value="system-ui"></label>
+  <label class="row"><span>Text color</span><input id="exColor" type="color" value="#ffffff"></label>
+  <label class="row"><span>Font weight</span><select id="exWeight"><option>100</option><option>300</option><option>400</option><option>500</option><option selected>600</option><option>700</option><option>900</option></select></label>
+  <label class="row"><span>Font width %</span><input id="exWidth" type="number" min="50" max="200" step="5" value="100"></label>
+  <label class="row"><span>Italic</span><input id="exItalic" type="checkbox"></label>
+  <label class="row"><span>Font shadow</span><input id="exShadow" type="checkbox" checked></label>
   <label class="row"><span>Auto-save to folder</span><input id="exInto" type="checkbox"></label>
   <label class="row"><span>Folder</span><input id="exDir" type="text" placeholder="Documents\VJDY Official\Truescene\Exported"></label>
   <label class="row"><span>Format</span><select id="exFmt"><option value="image/jpeg">JPG</option><option value="image/png">PNG</option></select></label>
@@ -280,7 +286,8 @@ ex.addEventListener('change', () => {
   exports.resolution(+$('exW').value || 0, +$('exH').value || 0).crop($('exCrop').checked)
     .metadata($('exMeta').checked).watermark($('exWm').checked).position($('exPos').value)
     .text($('exText').value).date($('exDate').checked).format($('exFmt').value).colorspace($('exSpace').value)
-    .font($('exFont').value.trim() || 'system-ui').exportintoDirectory($('exInto').checked).exportDirectory($('exDir').value.trim());
+    .font($('exFont').value.trim() || 'system-ui').textstyle({ color: $('exColor').value, weight: $('exWeight').value,
+      stretch: Math.min(2, Math.max(.5, (+$('exWidth').value || 100) / 100)), italic: $('exItalic').checked, shadow: $('exShadow').checked }).exportintoDirectory($('exInto').checked).exportDirectory($('exDir').value.trim());
   updatePreview();
 });
 $('exWmFile').onchange = async e => { if (e.target.files[0]) { await exports.loadwatermark(e.target.files[0]); $('exWm').checked = true; exports.watermark(true); updatePreview(); } };
@@ -305,10 +312,12 @@ import('./truescene-library.js').then(lib => {
     depthPoints.splice(0, Infinity, ...(p.depthPoints || [])); showDepth(); loaders.forEach(l => l.load(p));
     const { lut, ...rest } = p; setLut(lut || null, false); send(rest); current = name;
   }
+  window.applyEdits = applyState;
   window.openImage = async src => { // a File, or a path on disk: openImage('C:\\Photos\\IMG_0001.CR3')
     const f = typeof src === 'string' ? await lib.fileFromPath(src) : src;
     current = null; exports.source(f); if (!(await loadImageFile(f))) return;
     current = f.name; applyState((await lib.loadEdits(f.name))?.params || {});
+    localStorage.setItem("SRC_PREVIOUS", src);
   };
   window.rollback = async (steps = 1) => { const p = current && await lib.rollback(current, steps); if (p) applyState(p); };
 
@@ -350,6 +359,8 @@ worker.addEventListener('message', ({ data: m }) => {
 
 // Menu commands, settings, export dialog and monitors
 (await import('./truescene-app.js')).start(worker);
+(await import('./truescene-hdr.js')).start();
+(await import('./truescene-presets.js')).start({ state, send, loaders, box });
 
 // ---- 3D depth preview ----
 const { depthView } = await import('./truescene-depthview.js');
@@ -465,6 +476,7 @@ let spacePressed = false;
 let suppressNextClick = false;
 
 window.addEventListener('keydown', e => {
+  if (e.target.closest?.('input:not([type=range]), textarea, select, dialog, [contenteditable]')) return;
   if (e.code === 'Space' && !e.repeat) {
     spacePressed = true;
     e.preventDefault();
@@ -546,5 +558,6 @@ viewEl.addEventListener('click', e => {
 
 updateZoom();
 </script>
+<script src="index.js"></script>
 </body>
 </html>

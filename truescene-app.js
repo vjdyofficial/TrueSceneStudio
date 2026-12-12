@@ -115,6 +115,22 @@ export function start(worker) {
     }
   };
   ipc?.on('truescene:menu', (_e, cmd, arg) => app[cmd]?.(arg));
+
+  app["reset"] = () => {
+    choice({
+      title: "Security Warning",
+      message: "Are you sure you want to reset all adjustments?",
+      onConfirm: () => {
+        document
+          .getElementById("side")
+          .querySelectorAll("input[type=range]")
+          .forEach((id) => {
+            id.dispatchEvent(new Event("dbclick"));
+          });
+      },
+    });
+  };
+
   apply();
 }
 

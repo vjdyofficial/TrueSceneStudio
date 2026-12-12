@@ -23,14 +23,14 @@ function compose(bmp, L, o) {
   const lines = o.watermark ? [o.text, o.date && new Date(source?.lastModified || Date.now()).toLocaleDateString()].filter(Boolean) : [];
   if (o.watermark && (wm || lines.length)) { // logo, then text and date lines, as one block at the chosen position
     const m = Math.min(L.w, L.h) * .03, lw = wm ? L.w * o.size : 0, lh = wm ? lw * wm.height / wm.width : 0, fs = Math.max(8, L.w * o.textSize);
-    g.font = `600 ${fs}px "${o.font}", system-ui, sans-serif`;
-    const bw = Math.max(lw, ...lines.map(t => g.measureText(t).width)), gap = wm && lines.length ? fs * .3 : 0, bh = lh + gap + lines.length * fs * 1.3;
+    g.font = `${o.italic ? 'italic ' : ''}${o.weight || 600} ${fs}px "${o.font}", system-ui, sans-serif`;
+    const sx = o.stretch || 1, tw = t => g.measureText(t).width * sx, bw = Math.max(lw, ...lines.map(tw)), gap = wm && lines.length ? fs * .3 : 0, bh = lh + gap + lines.length * fs * 1.3;
     const left = o.pos.includes('left'), right = o.pos.includes('right');
     const x = left ? m : right ? L.w - bw - m : (L.w - bw) / 2, y = o.pos.includes('top') ? m : o.pos.includes('bottom') ? L.h - bh - m : (L.h - bh) / 2;
     const ax = w => left ? x : right ? x + bw - w : x + (bw - w) / 2;
     g.globalAlpha = o.opacity; if (wm) g.drawImage(wm, ax(lw), y, lw, lh);
-    g.fillStyle = o.color; g.textBaseline = 'top'; g.shadowColor = 'rgba(0,0,0,.5)'; g.shadowBlur = fs * .3;
-    lines.forEach((t, i) => g.fillText(t, ax(g.measureText(t).width), y + lh + gap + i * fs * 1.3));
+    g.fillStyle = o.color; g.textBaseline = 'top'; g.shadowColor = o.shadow === false ? 'transparent' : 'rgba(0,0,0,.5)'; g.shadowBlur = fs * .3;
+    lines.forEach((t, i) => { g.save(); g.translate(ax(tw(t)), y + lh + gap + i * fs * 1.3); g.scale(sx, 1); g.fillText(t, 0, 0); g.restore(); });
   }
   return c;
 }
@@ -66,6 +66,7 @@ export const exports = {
   text(t = '') { this.o.text = t; return this; },
   date(on = true) { this.o.date = on; return this; },   // photo file date
   textsize(s) { this.o.textSize = s; return this; },   // text height as a fraction of the image width
+  textstyle(s) { Object.assign(this.o, s); return this; },
   font(name = 'system-ui') { this.o.font = name; return this; },
   exportintoDirectory(on = true) { this.o.intoDir = on; return this; }, // save straight into the folder, no dialog
   exportDirectory(dir = '') { this.o.dir = dir; return this; },          // missing/empty = Documents/VJDY Official/Truescene/Exported

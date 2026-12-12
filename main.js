@@ -5,6 +5,42 @@ const path = require("path");
 const { noDeprecation } = require("process");
 const sharp = require("sharp");
 const fs = require("fs");
+const fsp = require("fs").promises;
+
+app.setAppUserModelId("app.vjdyofficial.media.truescene");
+
+async function previewPrint() {
+    try {
+        // Generate PDF
+        const pdf = await mainWindow.webContents.printToPDF({
+            printBackground: true,
+            preferCSSPageSize: true,
+
+            // Only print page 1
+            pageRanges: "1"
+        });
+
+        // Save temporary PDF
+        const pdfPath = path.join(
+            app.getPath("temp"),
+            `truescene-preview-${Date.now()}.pdf`
+        );
+
+        await fsp.writeFile(pdfPath, pdf);
+
+        // Open using the default PDF viewer
+        const error = await shell.openPath(pdfPath);
+
+        if (error) {
+            throw new Error(error);
+        }
+
+        console.log("Print preview opened:", pdfPath);
+
+    } catch (error) {
+        console.error("Print preview failed:", error);
+    }
+}
 
 const ICC = {
   "display-p3": "p3",
@@ -225,11 +261,23 @@ const ABOUTELECTRON = (event) => {
   });
 };
 
-function restartApp() {
-  // Keep your app path (argv[1]) but clear files
-  const appPath = process.argv[1]; // usually your main app entry
-  app.relaunch({ args: [appPath] }); // relaunch without files
-  app.exit(0);
+async function restartApp() {
+  const result = await dialog.showMessageBox(mainWindow || null, {
+    type: "question",
+    buttons: ["Cancel", "Yes"],
+    defaultId: 1,
+    cancelId: 0,
+    title: "TrueScene Studio",
+    message: "Confirmation",
+    detail:
+      "Are you sure you want to restart the application? your adjustments will be saved.",
+  });
+
+  if (result.response === 1) {
+    const appPath = process.argv[1]; // usually your main app entry
+    app.relaunch({ args: [appPath] }); // relaunch without files
+    app.exit(0);
+  }
 }
 
 ipcMain.handle("choice-dialog", async (event, options) => {
@@ -246,6 +294,42 @@ ipcMain.handle("choice-dialog", async (event, options) => {
   return result.response === 1; // true if Confirm
 });
 
+async function CloseWindowConfirm() {
+  const result = await dialog.showMessageBox(mainWindow || null, {
+    type: "question",
+    buttons: ["Cancel", "Yes"],
+    defaultId: 1,
+    cancelId: 0,
+    title: "TrueScene Studio",
+    message: "Confirmation",
+    detail:
+      "Are you sure you want to exit the application? your adjustments will be saved.",
+  });
+
+  if (result.response === 1) {
+    app.exit(0);
+  }
+}
+
+async function CloseWindowConfirmRemovePrev() {
+  const result = await dialog.showMessageBox(mainWindow || null, {
+    type: "question",
+    buttons: ["Cancel", "Yes"],
+    defaultId: 1,
+    cancelId: 0,
+    title: "TrueScene Studio",
+    message: "Confirmation",
+    detail:
+      "Are you sure you want to exit the application? your adjustments will be saved, " + 
+      "but the file you previously opened will not import the next time your launch the app.",
+  });
+
+  if (result.response === 1) {
+    mainWindow.webContents.send("openprevious");
+    app.exit(0);
+  }
+}
+
 function createWindow() {
   mainWindow = new BrowserWindow({
     minWidth: 1280,
@@ -254,13 +338,20 @@ function createWindow() {
     height: 900,
     show: false,
     title: "TrueScene Studio",
+    icon: path.join(__dirname, "icon.png"),
     backgroundColor: "#1c1d1f",
     webPreferences: {
       contextIsolation: false,
       noDeprecation: true,
       nodeIntegration: true,
       nodeIntegrationInWorker: true,
+      preload: path.join(__dirname, "preload.js"),
     },
+  });
+
+  mainWindow.on("close", async (e) => {
+    e.preventDefault();
+    await CloseWindowConfirm();
   });
 
   const run = (cmd, arg) => () =>
@@ -280,9 +371,14 @@ function createWindow() {
                 properties: ["openFile"],
                 filters: [
                   {
-                    name: "Images",
+                    name: "Supported Images",
                     extensions: [
                       ...SUPPORTED_IMAGEFILES,
+                    ],
+                  },
+                  {
+                    name: "Raw Images",
+                    extensions: [
                       ...SUPPORTED_RAWIMAGEFILES,
                     ],
                   },
@@ -322,7 +418,12 @@ function createWindow() {
         {
           label: "Exit",
           accelerator: "Alt+F4",
-          click: () => app.quit(),
+          click: () => CloseWindowConfirm(),
+        },
+        {
+          label: "Exit and Close File",
+          accelerator: "Ctrl+W",
+          click: () => CloseWindowConfirmRemovePrev(),
         },
         {
           label: "Restart",
@@ -331,24 +432,7 @@ function createWindow() {
         },
       ],
     },
-    {
-      label: "About",
-      submenu: [
-        {
-          label: "DevTools",
-          accelerator: "Ctrl+Shift+I",
-          click: () => mainWindow.webContents.openDevTools(),
-        },
-        {
-          label: "About App",
-          click: () => ABOUTAPP(),
-        },
-        {
-          label: "About Electron",
-          click: () => ABOUTELECTRON(),
-        },
-      ],
-    },
+    { label: 'Presets', click: run('presets') },
     {
       label: "Settings",
       submenu: [
@@ -363,10 +447,37 @@ function createWindow() {
     {
       label: "Export",
       submenu: [
-        { label: "As Image", click: run("settings", "export") },
+        { 
+          label: "As Image", 
+          accelerator: "CmdOrCtrl+Shift+E",
+          click: run("settings", "export") },
         {
           label: "As LUT Preset",
+          accelerator: "CmdOrCtrl+Shift+F",
           click: () => mainWindow.webContents.send("action", "exportCUBE"),
+        },
+        {
+          label: "As PDF File to print",
+          accelerator: "CmdOrCtrl+P",
+          click: () => previewPrint(),
+        },
+      ],
+    },
+    {
+      label: "Help",
+      submenu: [
+        {
+          label: "DevTools",
+          accelerator: "Ctrl+Shift+I",
+          click: () => mainWindow.webContents.openDevTools(),
+        },
+        {
+          label: "About App",
+          click: () => ABOUTAPP(),
+        },
+        {
+          label: "About Electron",
+          click: () => ABOUTELECTRON(),
         },
       ],
     },
@@ -485,7 +596,9 @@ function loadWindowBounds() {
   });
 }
 
-function handleFile(filePath) {}
+function handleFile(filePath) {
+  mainWindow.webContents.send("import-image", filePath);
+}
 
 let SUPPORTED_RAWIMAGEFILES = [
   "dng",
@@ -596,6 +709,8 @@ if (!gotTheLock) {
         const file = firstFile.find(
           (arg) => typeof arg === "string" && detectFileSupport(arg),
         );
+
+        mainWindow.webContents.send("openprevious");
 
         if (file) {
           handleFile(file);

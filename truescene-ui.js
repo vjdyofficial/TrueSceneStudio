@@ -2,20 +2,6 @@
 const BANDS = [['Red', 0], ['Orange', 30], ['Yellow', 60], ['Green', 120], ['Aqua', 180], ['Blue', 240], ['Purple', 270], ['Magenta', 300]];
 const hsl = (h, s = 90, l = 55) => `hsl(${h} ${s}% ${l}%)`;
 
-document.head.insertAdjacentHTML('beforeend', `<style>
-.swatches{display:flex;gap:6px;margin:8px 0}.sw-btn{width:26px;height:26px;border-radius:50%;border:2px solid transparent;padding:0;cursor:pointer}
-.sw-btn.on{border-color:var(--text);box-shadow:0 0 0 2px var(--panel) inset}
-.tabs{display:flex;gap:4px;margin:6px 0}.tabs button{flex:1;padding:4px}.tabs button.on{background:var(--accent);color:var(--panel)}
-.gs{display:block;margin:6px 0}.gs-h{display:flex;justify-content:space-between;color:var(--muted);margin-bottom:4px}
-.grad{-webkit-appearance:none;appearance:none;width:100%;height:6px;border-radius:3px;outline:none}
-.grad::-webkit-slider-thumb{-webkit-appearance:none;width:16px;height:16px;border-radius:50%;background:#fff;border:2px solid #333;cursor:pointer}
-.wheel{position:relative;width:180px;aspect-ratio:1;margin:8px auto;border-radius:50%;touch-action:none;cursor:crosshair;
-  background:radial-gradient(circle,#fff 0,rgba(255,255,255,0) 70%),conic-gradient(red,yellow,lime,cyan,blue,magenta,red)}
-.num{width:56px;text-align:right;background:transparent;border:1px solid transparent;border-radius:3px;color:var(--text);font:inherit}
-.num:hover,.num:focus{border-color:var(--line)}.num::-webkit-inner-spin-button{display:none}
-.knob{position:absolute;width:14px;height:14px;margin:-7px 0 0 -7px;border-radius:50%;background:#fff;border:2px solid #333;pointer-events:none}
-</style>`);
-
 function gradSlider(label, min, max, onInput, scale = 100, def = 0) { // gradient track + editable number, double-click resets
   const row = document.createElement('label'); row.className = 'gs';
   row.innerHTML = `<div class="gs-h"><span>${label}</span><input class="num" type="number" step="1"></div><input type="range" class="grad" min="${min}" max="${max}" step="${(max - min) / 400}" value="0">`;
