@@ -225,8 +225,31 @@ const ABOUTELECTRON = (event) => {
   });
 };
 
+function restartApp() {
+  // Keep your app path (argv[1]) but clear files
+  const appPath = process.argv[1]; // usually your main app entry
+  app.relaunch({ args: [appPath] }); // relaunch without files
+  app.exit(0);
+}
+
+ipcMain.handle("choice-dialog", async (event, options) => {
+  const result = await dialog.showMessageBox(mainWindow || null, {
+    type: "question",
+    buttons: ["Cancel", "Yes"],
+    defaultId: 1,
+    cancelId: 0,
+    title: "TrueScene Studio",
+    message: options.title,
+    detail: options.message,
+  });
+
+  return result.response === 1; // true if Confirm
+});
+
 function createWindow() {
   mainWindow = new BrowserWindow({
+    minWidth: 1280,
+    minHeight: 800,
     width: 1400,
     height: 900,
     show: false,
@@ -240,41 +263,48 @@ function createWindow() {
     },
   });
 
+  const run = (cmd, arg) => () =>
+    mainWindow.webContents.send("truescene:menu", cmd, arg);
+
   const menu = Menu.buildFromTemplate([
     {
       label: "File",
       submenu: [
         {
-          label: "Exit",
-          accelerator: "Alt+F4",
-          click: () => app.quit(),
-        },
-        {
           label: "Import Image...",
           click: async () => {
-            const { canceled, filePaths } = await dialog.showOpenDialog(mainWindow, {
-              title: "Import Image",
-              properties: ["openFile"],
-              filters: [
-                {
-                  name: "Images",
-                  extensions: [...SUPPORTED_IMAGEFILES, ...SUPPORTED_RAWIMAGEFILES],
-                },
-              ],
-            });
+            const { canceled, filePaths } = await dialog.showOpenDialog(
+              mainWindow,
+              {
+                title: "Import Image",
+                properties: ["openFile"],
+                filters: [
+                  {
+                    name: "Images",
+                    extensions: [
+                      ...SUPPORTED_IMAGEFILES,
+                      ...SUPPORTED_RAWIMAGEFILES,
+                    ],
+                  },
+                ],
+              },
+            );
 
             if (!canceled && filePaths[0]) {
-              handleFile(filePaths[0]);
+              mainWindow.webContents.send("import-image", filePaths[0]);
             }
           },
         },
         {
           label: "Setup Library",
           click: async () => {
-            const { canceled, filePaths } = await dialog.showOpenDialog(mainWindow, {
-              title: "Setup Library",
-              properties: ["openDirectory", "createDirectory"],
-            });
+            const { canceled, filePaths } = await dialog.showOpenDialog(
+              mainWindow,
+              {
+                title: "Setup Library",
+                properties: ["openDirectory", "createDirectory"],
+              },
+            );
 
             if (!canceled && filePaths[0]) {
               const libraryPath = filePaths[0];
@@ -285,11 +315,30 @@ function createWindow() {
             }
           },
         },
+        {
+          label: "Reset adjustments",
+          click: () => mainWindow.webContents.send("action", "reset"),
+        },
+        {
+          label: "Exit",
+          accelerator: "Alt+F4",
+          click: () => app.quit(),
+        },
+        {
+          label: "Restart",
+          accelerator: "Alt+F5",
+          click: () => restartApp(),
+        },
       ],
     },
     {
       label: "About",
       submenu: [
+        {
+          label: "DevTools",
+          accelerator: "Ctrl+Shift+I",
+          click: () => mainWindow.webContents.openDevTools(),
+        },
         {
           label: "About App",
           click: () => ABOUTAPP(),
@@ -297,6 +346,27 @@ function createWindow() {
         {
           label: "About Electron",
           click: () => ABOUTELECTRON(),
+        },
+      ],
+    },
+    {
+      label: "Settings",
+      submenu: [
+        {
+          label: "Preview",
+          accelerator: "CmdOrCtrl+,",
+          click: run("settings", "preview"),
+        },
+        { label: "Monitors", click: run("settings", "monitors") },
+      ],
+    },
+    {
+      label: "Export",
+      submenu: [
+        { label: "As Image", click: run("settings", "export") },
+        {
+          label: "As LUT Preset",
+          click: () => mainWindow.webContents.send("action", "exportCUBE"),
         },
       ],
     },

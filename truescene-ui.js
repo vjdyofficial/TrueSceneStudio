@@ -16,19 +16,19 @@ document.head.insertAdjacentHTML('beforeend', `<style>
 .knob{position:absolute;width:14px;height:14px;margin:-7px 0 0 -7px;border-radius:50%;background:#fff;border:2px solid #333;pointer-events:none}
 </style>`);
 
-function gradSlider(label, min, max, onInput, scale = 100) { // gradient track + editable number, double-click resets
+function gradSlider(label, min, max, onInput, scale = 100, def = 0) { // gradient track + editable number, double-click resets
   const row = document.createElement('label'); row.className = 'gs';
   row.innerHTML = `<div class="gs-h"><span>${label}</span><input class="num" type="number" step="1"></div><input type="range" class="grad" min="${min}" max="${max}" step="${(max - min) / 400}" value="0">`;
   const range = row.querySelector('.grad'), num = row.querySelector('.num'), show = () => num.value = Math.round(+range.value * scale);
   const commit = v => { range.value = Math.min(max, Math.max(min, v)); show(); onInput(+range.value); };
   range.oninput = () => { show(); onInput(+range.value); };
-  range.ondblclick = () => commit(0);
+  range.ondblclick = () => commit(def);
   // Keyboard: arrows nudge by 1, Shift + arrows by 10; type an exact value in the number box
   range.onkeydown = e => { const d = { ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1 }[e.key]; if (!d) return;
     e.preventDefault(); commit(+range.value + d * (e.shiftKey ? 10 : 1) / scale); };
   num.onchange = () => commit(+num.value / scale);
   num.onkeydown = e => { if (e.key === 'Enter' || e.key === 'Escape') num.blur(); };
-  show(); return { row, set(v) { range.value = v; show(); }, bg(b) { range.style.background = b; } };
+  range.value = def; show(); return { row, set(v) { range.value = v; show(); }, bg(b) { range.style.background = b; } };
 }
 
 // Color equalizer: 8 color buttons + Hue / Saturation / Luminance for the selected color
@@ -65,6 +65,9 @@ export function colorGrading(el, send) {
   Hs.bg('linear-gradient(90deg,red,yellow,lime,cyan,blue,magenta,red)');
   const L = gradSlider('☼ Luminance', -1, 1, v => { vals[cur].l = v; send({ [`g${cur}l`]: v }); });
   L.bg('linear-gradient(90deg,#000,#fff)');
+  const B = gradSlider('Blending', 0, 1, v => send({ gBlend: v }), 100, 0.5);
+  const Bal = gradSlider('Balance', -1, 1, v => send({ gBal: v }));
+  Bal.bg('linear-gradient(90deg,#222,#888,#eee)');
   const place = () => { const { h, s } = vals[cur], a = h * Math.PI / 180;
     knob.style.left = `${50 + Math.sin(a) * s * 50}%`; knob.style.top = `${50 - Math.cos(a) * s * 50}%`; };
   const drag = e => { // angle = hue, distance from center = strength
@@ -76,6 +79,6 @@ export function colorGrading(el, send) {
   wheel.onpointerup = () => { wheel.onpointermove = null; };
   wheel.ondblclick = () => { vals[cur].s = 0; sync(); send({ [`g${cur}s`]: 0 }); }; // double-click resets
   function select(k) { cur = k; [...tabs.children].forEach(b => b.classList.toggle('on', b.dataset.k === k)); sync(); L.set(vals[k].l); }
-  el.append(tabs, wheel, Hs.row, Ss.row, L.row); select('M');
-  return { load(P) { for (const [k] of R) vals[k] = { h: P[`g${k}h`] || 0, s: P[`g${k}s`] || 0, l: P[`g${k}l`] || 0 }; select(cur); } };
+  el.append(tabs, wheel, Hs.row, Ss.row, L.row, B.row, Bal.row); select('M');
+  return { load(P) { for (const [k] of R) vals[k] = { h: P[`g${k}h`] || 0, s: P[`g${k}s`] || 0, l: P[`g${k}l`] || 0 }; B.set(P.gBlend ?? 0.5); Bal.set(P.gBal || 0); select(cur); } };
 }

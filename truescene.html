@@ -8,22 +8,51 @@
 <link rel="stylesheet" href="styles-dark.css">
 <link rel="stylesheet" href="styles-light.css">
 <link rel="stylesheet" href="truescene-component.css">
+<link rel="stylesheet" href="library.css">
+<script src="index.js"></script>
 </head>
 <body>
-  <nav id="leftside">
+  <nav id="library">
+    <input type="file" id="pickFolder" webkitdirectory hidden>
+    <script src="./library.js"></script>
+    <script>
+      functionLibrary(document.getElementById("library"), {
+        onOpen: (filePath) => openImage(filePath), // your existing function
+        // icons: { folder: "./icons/folder.png", image: "./icons/img.png", raw: "./icons/raw.png" }
+      });
 
+      // add another folder as its own list
+      // useFoldertoLibrary("D:/Photos/Trip");
+    </script>
   </nav>
 <div id="stage">
+  <div style="position:relative;margin:0 auto 8px" id="ciemonitor">
+    <canvas id="cie" width="200" height="220"></canvas>
+    <svg id="cieSvg" viewBox="0 0 200 220" font-family="system-ui" style="position:absolute;inset:0"></svg>
+  </div>
+
+  <div id="scopes">
+    <svg id="hist" font-family="system-ui"></svg>
+    <canvas id="vec" width="100" height="100"></canvas>
+  </div>
+    
   <div id="viewport">
     <canvas id="view"></canvas>
   </div>
+  <canvas id="nav" hidden title="Navigator: click or drag to move"></canvas>
 
   <div id="zoomBar">
-    <button id="zoomOut" title="Zoom out">−</button>
+    <button id="zoomOut" title="Zoom out">
+      <img src="icons/monosource/zoom_out.svg" class="tint">
+    </button>
     <input id="zoomRange" type="range" min="25" max="400" value="100" step="5">
     <output id="zoomValue">100%</output>
-    <button id="zoomIn" title="Zoom in">+</button>
-    <button id="zoomFit" title="Fit image">Fit</button>
+    <button id="zoomIn" title="Zoom in">
+      <img src="icons/monosource/zoom_in.svg" class="tint">
+    </button>
+    <button id="zoomFit" title="Fit image">
+      <img src="icons/monosource/fullscreen.svg" class="tint">
+    </button>
   </div>
 </div>
 <aside id="side">
@@ -33,10 +62,20 @@
     <label class="file">Load .cube<input id="cubeIn" type="file" accept=".cube" hidden></label>
     <button id="jpg">Export JPEG</button>
   </div>
-  <div style="position:relative;margin:0 auto 8px"><canvas id="cie" width="200" height="220"></canvas>
-    <svg id="cieSvg" viewBox="0 0 200 220" font-family="system-ui" style="position:absolute;inset:0"></svg></div>
-  <div id="scopes"><svg id="hist" font-family="system-ui"></svg><canvas id="vec" width="100" height="100"></canvas></div>
-  <div id="tools"><button data-tool="point">Add selective point</button><button data-tool="pick">Pick color</button><button data-tool="depth">Add depth point</button><button data-tool="lens">Place lens blur</button></div>
+  <div id="tools">
+    <button data-tool="point" title="Add selective point">
+      <img src="icons/monosource/filter_tilt_shift.svg" class="tint">
+    </button>
+    <button data-tool="pick" title="Pick color">
+      <img src="icons/monosource/colorize.svg" class="tint">
+    </button>
+    <button data-tool="depth" title="Add depth point">
+      <img src="icons/monosource/lens_blur.svg" class="tint">
+    </button>
+    <button data-tool="lens" title="Place lens blur">
+      <img src="icons/monosource/blur_circular.svg" class="tint">
+    </button>
+  </div>
   <div id="panels"></div>
 </aside>
 <script>
@@ -48,7 +87,7 @@ const state = {}; // every edit of the current photo (saved per image)
 const send = params => { Object.assign(state, params); worker.postMessage({ type: 'params', params }); window.onEdit?.(); };
 const download = (blob, name) => { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000); };
 worker.onmessage = ({ data: m }) => {
-  if (m.type === 'cube') download(new Blob([m.text], { type: 'text/plain' }), 'truescene.cube');
+  if (m.type === 'cube') window.saveCube(m.text);
   else if (m.type === 'image') download(m.blob, 'truescene.jpg');
   else if (m.type === 'error') console.error('TrueScene worker:', m.message);
 };
@@ -64,6 +103,7 @@ const PANELS = {
   Selective: [],
   Detail: [['sharpen','Sharpen / blur',-1,1]],
   Effects: [
+    ['noise','Noise reduction',0,1,0,'Noise reduction'], ['noiseColor','Color noise',0,1,.5],
     ['glow','Glow',0,1,0,'Glow'], ['glowSize','Size',0,1,.5],
     ['texture','Texture',-1,1,0,'Texture'], ['texSize','Size',0,1,.5],
     ['dehaze','Dehaze',-1,1,0,'Dehaze'], ['dehSize','Size',0,1,.5],
@@ -74,7 +114,7 @@ const PANELS = {
     ['halSrc','Source range',0,1,.75],['halDst','Destination range',0,1,.5],['halShift','Global shift',0,1],['halHue','Hue',0,360,10]] },
   'Chromatic aberration': { bypass: 'ca', s: [['ca','Strength',0,1],['caFall','Falloff',0,4,2],['caBal','Color balance'],['caAna','Anamorphic',0,1]] },
   'Depth of field': { bypass: 'dof', s: [['dof','Blur',0,1],['dofFeather','Edge feather',0,1,.1],['dofBokeh','Bokeh highlights',0,1,.3],
-    ['dofSens','Mask sensitivity',0,1,.5],['dofGrow','Expand / shrink mask']] },
+    ['dofNear','Near',0,1,0], ['dofFar','Far',0,1,1], ['dofSens','Mask sensitivity',0,1,.5],['dofGrow','Expand / shrink mask']] },
   'Lens blur': { bypass: 'lens', s: [['lens','Blur',0,1],['lensSize','Sharp area',0,1,.15],['lensTrans','Transition',0,1,.25],
     ['lensAngle','Angle',-90,90,0],['lensRatio','Ellipse shape',.3,3,1.5],['lensBokeh','Bokeh highlights',0,1,.3]] },
   Perspective: [['vertical','Vertical tilt'],['horizontal','Horizontal tilt'],['rotate','Rotate',-45,45],['scale','Scale',.5,2,1]]
@@ -82,7 +122,8 @@ const PANELS = {
 
 function slider(label, min, max, def, onInput) {
   const row = document.createElement('label'); row.className = 'row';
-  row.innerHTML = `<span>${label}</span><input type="range" min="${min}" max="${max}" step="${(max - min) / 400}" value="${def}"><input class="num" type="number">`;
+  const idtitle = label.replace(/\s+/g, "_");
+  row.innerHTML = `<span>${label}</span><input type="range" min="${min}" max="${max}" step="${(max - min) / 400}" value="${def}" data-layout="${idtitle}"><input class="num" type="number">`;
   const range = row.querySelector('input'), num = row.querySelector('.num'), scale = max > 10 ? 1 : 100;
   const show = () => num.value = Math.round(+range.value * scale), update = () => { show(); onInput(+range.value); };
   const commit = v => { range.value = Math.min(max, Math.max(min, v)); update(); };
@@ -191,11 +232,11 @@ document.getElementById('view').addEventListener('click', e => {
 // Manual depth points for Depth of Field: 0 = sharp, 1 = full blur around that spot
 const depthPoints = [], dpBox = box['Depth of field'].appendChild(document.createElement('div'));
 const syncDepth = () => send({ depthPoints });
-const showDepth = () => list(dpBox, depthPoints, [['depth', 'Depth', 0, 1]], (p, i) => `Depth point ${i + 1}`, syncDepth);
+const showDepth = () => depthPoints.forEach(p => p.range ??= 0.2) || list(dpBox, depthPoints, [['depth', 'Depth', 0, 1], ['range', 'Depth range', 0.02, 0.8]], (p, i) => `Depth point ${i + 1}`, syncDepth);
 document.getElementById('view').addEventListener('click', e => {
   if (tool !== 'depth' || depthPoints.length >= 8) return;
   const r = e.target.getBoundingClientRect();
-  depthPoints.push({ x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height, depth: 0 });
+  depthPoints.push({ x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height, depth: 0, range: 0.2 });
   showDepth(); syncDepth(); box['Depth of field'].parentNode.open = true;
 });
 connect(worker); window.exports = exports; // also usable from DevTools: exports.resolution(1920, 1080).crop(true)
@@ -203,6 +244,8 @@ connect(worker); window.exports = exports; // also usable from DevTools: exports
 // Export panel (sample; swap in your Sound Effects Studio sliders)
 const ex = document.createElement('details');
 ex.innerHTML = `<summary>Export</summary>
+  <div class="exportdialog">
+  <div>
   <label class="row"><span>Width</span><input id="exW" type="number" min="0" placeholder="Original"></label>
   <label class="row"><span>Height</span><input id="exH" type="number" min="0" placeholder="Original"></label>
   <label class="row"><span>Crop to size</span><input id="exCrop" type="checkbox"></label>
@@ -220,7 +263,12 @@ ex.innerHTML = `<summary>Export</summary>
   <label class="row"><span>Color space</span><select id="exSpace"><option value="srgb">sRGB</option><option value="display-p3">Display P3</option>
     <option value="adobe-rgb">Adobe RGB (1998)</option><option value="prophoto">ProPhoto RGB</option><option value="colormatch">ColorMatch RGB</option>
     <option value="cmyk">CMYK (JPG only)</option></select></label>
-  <div id="exSliders"></div><canvas id="exPreview"></canvas><button id="exSave">Save a copy</button>`;
+  <div id="exSliders">
+    <button id="exSave">Save a copy</button>
+    </div>
+  </div>
+  <canvas id="exPreview"></canvas>
+  </div>`;
 document.getElementById('panels').append(ex);
 const $ = id => document.getElementById(id), pv = $('exPreview');
 const updatePreview = () => ex.open && exports.preview(pv).catch(() => {});
@@ -300,6 +348,18 @@ worker.addEventListener('message', ({ data: m }) => {
   timer = setTimeout(async () => { const { bitmap } = await snapshot(256); drawScopes(bitmap, $('hist'), $('vec')); drawCIE(bitmap, $('cie'), $('cieSvg')); bitmap.close(); updatePreview(); }, 150);
 });
 
+// Menu commands, settings, export dialog and monitors
+(await import('./truescene-app.js')).start(worker);
+
+// ---- 3D depth preview ----
+const { depthView } = await import('./truescene-depthview.js');
+const dv = depthView(box['Depth of field'], worker, snapshot);
+const dofVal = key => +document.querySelector(`[data-layout="${key}"]`).value;
+worker.addEventListener('message', ({ data: m }) => {
+  if (m.type !== 'rendered') return;
+  dv.range(dofVal('Near'), dofVal('Far')); dv.request();
+});
+
 // ---- Canvas Zoom and Pan ----
 const viewEl = document.getElementById('view');
 const viewport = document.getElementById('viewport');
@@ -326,7 +386,43 @@ function updateZoom() {
 
   zoomRange.value = Math.round(zoom * 100);
   zoomValue.textContent = `${Math.round(zoom * 100)}%`;
+  requestAnimationFrame(drawNav);
 }
+
+// Navigator: thumbnail with a box around the visible area
+const nav = document.getElementById('nav'), thumb = document.createElement('canvas');
+// styled here too, so it shows even with an older or cached stylesheet
+nav.style.cssText = 'position:absolute;right:12px;bottom:70px;z-index:20;width:180px;background:#000;border:1px solid #888;border-radius:4px;cursor:move;touch-action:none';
+function drawNav() {
+  const v = viewEl.getBoundingClientRect(), p = viewport.getBoundingClientRect();
+  nav.hidden = zoom <= 1 || !thumb.dataset.ready;
+  if (nav.hidden) return;
+  nav.width = thumb.width; nav.height = thumb.height;
+  const g = nav.getContext('2d'); g.drawImage(thumb, 0, 0);
+  const x0 = Math.max(0, (p.left - v.left) / v.width), x1 = Math.min(1, (p.right - v.left) / v.width);
+  const y0 = Math.max(0, (p.top - v.top) / v.height), y1 = Math.min(1, (p.bottom - v.top) / v.height);
+  g.strokeStyle = '#fff'; g.lineWidth = 2;
+  g.strokeRect(x0 * nav.width, y0 * nav.height, (x1 - x0) * nav.width, (y1 - y0) * nav.height);
+}
+function navMove(e) {
+  if (!e.buttons) return;
+  const n = nav.getBoundingClientRect(), v = viewEl.getBoundingClientRect(), p = viewport.getBoundingClientRect();
+  panX += p.left + p.width / 2 - (v.left + (e.clientX - n.left) / n.width * v.width);
+  panY += p.top + p.height / 2 - (v.top + (e.clientY - n.top) / n.height * v.height);
+  updateZoom();
+}
+viewEl.addEventListener('transitionend', drawNav);
+// no CSS transition while dragging, so positions are read correctly
+nav.onpointerdown = e => { viewEl.style.transition = 'none'; nav.setPointerCapture(e.pointerId); navMove(e); };
+nav.onpointerup = nav.onpointercancel = () => { viewEl.style.transition = ''; };
+nav.onpointermove = navMove;
+worker.addEventListener('message', async ({ data: m }) => {
+  if (m.type !== 'rendered') return;
+  const { bitmap } = await snapshot(200);
+  thumb.width = bitmap.width; thumb.height = bitmap.height; thumb.dataset.ready = 1;
+  thumb.getContext('2d').drawImage(bitmap, 0, 0); bitmap.close(); drawNav();
+});
+window.addEventListener('resize', drawNav);
 
 function setZoom(value) {
   zoom = Math.max(0.25, Math.min(4, value));

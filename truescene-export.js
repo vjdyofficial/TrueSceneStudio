@@ -74,7 +74,7 @@ export const exports = {
   metadata(keep = true) { this.o.metadata = keep; return this; },
   format(type = 'image/jpeg', quality = .95) { this.o.type = type; this.o.quality = quality; return this; },
 
-  async preview(canvas, size = 600) { // same layout and watermark as the export, at preview size
+  async preview(canvas, size = 1440) { // same layout and watermark as the export, at preview size
     const { bitmap, fullW } = await snapshot(size), k = bitmap.width / fullW;
     const o = { ...this.o, w: this.o.w * k, h: this.o.h * k }, c = compose(bitmap, layout(bitmap.width, bitmap.height, o), o);
     canvas.width = c.width; canvas.height = c.height; canvas.getContext('2d').drawImage(c, 0, 0); bitmap.close();
