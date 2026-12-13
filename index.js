@@ -20,10 +20,34 @@ async function choice({ title, message, onConfirm }) {
 }
 
 ipcRenderer.on("library-setup", (event, filePath) => {
-  functionLibrary(document.getElementById("librarycustom"), {
-    onOpen: (filePath) => openImage(filePath), // your existing function
-    // icons: { folder: "./icons/folder.png", image: "./icons/img.png", raw: "./icons/raw.png" }
-  }, filePath);
+  if (!filePath || filePath == null || filePath === "") {
+    const os = require("os");
+    const path = require("path");
+    const fs = require("fs");
+    const filePath = path.join(
+      os.homedir(),
+      "Documents",
+      "VJDY Official",
+      "TrueScene"
+    );
+
+    if (!fs.existsSync(filePath)) {
+      fs.mkdirSync(filePath, { recursive: true });
+    }
+    functionLibrary(document.getElementById("librarydata"), {
+      onOpen: (filePath) => openImage(filePath),
+      // icons: { folder: "./icons/folder.png", image: "./icons/img.png", raw: "./icons/raw.png" }
+    }, filePath, "TrueScene Studio Data Files");
+  } else {
+    functionLibrary(document.getElementById("librarydata"), {
+      onOpen: (filePath) => openImage(filePath), // your existing function
+      // icons: { folder: "./icons/folder.png", image: "./icons/img.png", raw: "./icons/raw.png" }
+    }, filePath);
+  }
+});
+
+ipcRenderer.on("truescene:library-changed", (event, root) => {
+  window.refreshLibrary?.(root);
 });
 
 ipcRenderer.on("openprevious", (event) => {
@@ -35,4 +59,12 @@ ipcRenderer.on("openprevious", (event) => {
 
 ipcRenderer.on("removeprevious", (event) => {
   localStorage.clear("SRC_PREVIOUS");
+});
+
+ipcRenderer.on("queueToExport", (event) => {
+  window.addtoQueue([window.SRC_THISONE]);
+});
+
+ipcRenderer.on("cube", (event, filePath) => {
+  app.loadLUT(filePath);
 });

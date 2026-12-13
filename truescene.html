@@ -9,38 +9,60 @@
 <link rel="stylesheet" href="styles-light.css">
 <link rel="stylesheet" href="truescene-component.css">
 <link rel="stylesheet" href="library.css">
+<link rel="stylesheet" href="./material-controls.css">
+<link rel="stylesheet" href="./material-slider.css">
+<link rel="stylesheet" href="./material-textbox.css">
+<link rel="stylesheet" href="./material-progress.css">
+<script src="./material-slider.js"></script>
+<script src="./truescene-status.js"></script>
 </head>
 <body>
   <nav id="leftside">
-    <div id="library"></div>
     <script src="./library.js"></script>
-    <script>
-      functionLibrary(document.getElementById("library"), {
-        onOpen: (filePath) => openImage(filePath), // your existing function
-        // icons: { folder: "./icons/folder.png", image: "./icons/img.png", raw: "./icons/raw.png" }
-      });
-
-      // add another folder as its own list
-      // useFoldertoLibrary("D:/Photos/Trip");
-    </script>
     <div id="librarycustom"></div>
+    <div id="librarydata"></div>
   </nav>
-<div id="stage">
-  <div style="position:relative;margin:0 auto 8px" id="ciemonitor">
-    <canvas id="cie" width="200" height="220"></canvas>
-    <svg id="cieSvg" viewBox="0 0 200 220" font-family="system-ui" style="position:absolute;inset:0"></svg>
-  </div>
+  <div id="stage">
+    <div style="position:relative;margin:0 auto 8px" id="ciemonitor">
+      <canvas id="cie" width="200" height="220"></canvas>
+      <svg id="cieSvg" viewBox="0 0 200 220" font-family="system-ui" style="position:absolute;inset:0"></svg>
+    </div>
 
-  <div id="scopes">
-    <svg id="hist" font-family="system-ui"></svg>
-    <canvas id="vec" width="100" height="100"></canvas>
-  </div>
-    
-  <div id="viewport">
-    <canvas id="view"></canvas>
-  </div>
-  <canvas id="nav" hidden title="Navigator: click or drag to move"></canvas>
+    <div id="scopes">
+      <svg id="hist" font-family="system-ui"></svg>
+      <canvas id="vec" width="100" height="100"></canvas>
+    </div>
 
+    <div id="viewport">
+      <!-- before #view: the proof filter only targets following sibling canvases -->
+      <canvas id="overlay" aria-hidden="true"></canvas>
+      <canvas id="view"></canvas>
+    </div>
+    <canvas id="nav" hidden title="Navigator: click or drag to move"></canvas>
+  </div>
+  <aside id="side">
+    <div class="bar">
+      <label class="file">Open photo<input id="file" type="file" accept="image/*,.dng,.nef,.nrw,.cr2,.cr3,.arw,.raf,.orf,.rw2,.pef,.srw,.raw" hidden></label>
+      <button id="cube">Export .cube</button>
+      <label class="file">Load .cube<input id="cubeIn" type="file" accept=".cube" hidden></label>
+      <button id="jpg">Export JPEG</button>
+    </div>
+    <div id="tools">
+      <button data-tool="point" title="Add selective point">
+        <img src="icons/monosource/filter_tilt_shift.svg" class="tint">
+      </button>
+      <button data-tool="pick" title="Pick color">
+        <img src="icons/monosource/colorize.svg" class="tint">
+      </button>
+      <button data-tool="depth" title="Add depth point">
+        <img src="icons/monosource/lens_blur.svg" class="tint">
+      </button>
+      <button data-tool="lens" title="Place lens blur">
+        <img src="icons/monosource/blur_circular.svg" class="tint">
+      </button>
+    </div>
+    <div id="panels"></div>
+  </aside>
   <div id="zoomBar">
     <button id="zoomOut" title="Zoom out">
       <img src="icons/monosource/zoom_out.svg" class="tint">
@@ -53,31 +75,8 @@
     <button id="zoomFit" title="Fit image">
       <img src="icons/monosource/fullscreen.svg" class="tint">
     </button>
+    <hr class="spacer">
   </div>
-</div>
-<aside id="side">
-  <div class="bar">
-    <label class="file">Open photo<input id="file" type="file" accept="image/*,.dng,.nef,.nrw,.cr2,.cr3,.arw,.raf,.orf,.rw2,.pef,.srw,.raw" hidden></label>
-    <button id="cube">Export .cube</button>
-    <label class="file">Load .cube<input id="cubeIn" type="file" accept=".cube" hidden></label>
-    <button id="jpg">Export JPEG</button>
-  </div>
-  <div id="tools">
-    <button data-tool="point" title="Add selective point">
-      <img src="icons/monosource/filter_tilt_shift.svg" class="tint">
-    </button>
-    <button data-tool="pick" title="Pick color">
-      <img src="icons/monosource/colorize.svg" class="tint">
-    </button>
-    <button data-tool="depth" title="Add depth point">
-      <img src="icons/monosource/lens_blur.svg" class="tint">
-    </button>
-    <button data-tool="lens" title="Place lens blur">
-      <img src="icons/monosource/blur_circular.svg" class="tint">
-    </button>
-  </div>
-  <div id="panels"></div>
-</aside>
 <script>
 const worker = new Worker('truescene-worker.js');
 const view = document.getElementById('view').transferControlToOffscreen();
@@ -87,6 +86,9 @@ const state = {}; // every edit of the current photo (saved per image)
 const send = params => { Object.assign(state, params); worker.postMessage({ type: 'params', params }); window.onEdit?.(); };
 const download = (blob, name) => { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000); };
 worker.onmessage = ({ data: m }) => {
+  if (m.type === 'rendering') notify('render', 'busy', 'Rendering…');
+  else if (m.type === 'rendered') notify('render', 'done', 'Ready');
+  else if (m.type === 'error') notify('app', 'error', m.message);
   if (m.type === 'cube') window.saveCube(m.text);
   else if (m.type === 'image') download(m.blob, 'truescene.jpg');
   else if (m.type === 'error') console.error('TrueScene worker:', m.message);
@@ -97,11 +99,12 @@ const bands = ['Red','Orange','Yellow','Green','Aqua','Blue','Purple','Magenta']
 const ranges = [['S','Shadows'],['M','Midtones'],['H','Highlights'],['G','Global']];
 const PANELS = {
   Basic: [['exposure','Exposure',-5,5],['contrast','Contrast'],['highlights','Highlights'],['shadows','Shadows'],['whites','Whites'],['blacks','Blacks'],['brightness','Brightness']],
+  Grid: [], // built by truescene-overlay.js
   Color: [['temp','Temperature'],['tint','Tint'],['vibrance','Vibrance'],['saturation','Saturation'],['lutAmt','LUT amount',0,1,1]],
   'Color equalizer': [],   // built by colorMixer() in truescene-ui.js
   'Color grading': [],     // built by colorGrading() in truescene-ui.js
   Selective: [],
-  Detail: [['sharpen','Sharpen / blur',-1,1]],
+  Detail: [['sharpen','Sharpen / blur',-1,1],['sharpenEdges','Sharpen edges',0,1],['structure','Structure',0,1]],
   Effects: [
     ['duo','Duotone',0,1,0,'Duotone'], ['duoBal','Balance',-1,1,0], ['duoCon','Contrast',0,1,0],
     ['noise','Noise reduction',0,1,0,'Noise reduction'], ['noiseColor','Color noise',0,1,.5],
@@ -118,7 +121,8 @@ const PANELS = {
     ['dofNear','Near',0,1,0], ['dofFar','Far',0,1,1], ['dofSens','Mask sensitivity',0,1,.5],['dofGrow','Expand / shrink mask']] },
   'Lens blur': { bypass: 'lens', s: [['lens','Blur',0,1],['lensSize','Sharp area',0,1,.15],['lensTrans','Transition',0,1,.25],
     ['lensAngle','Angle',-90,90,0],['lensRatio','Ellipse shape',.3,3,1.5],['lensBokeh','Bokeh highlights',0,1,.3]] },
-  Perspective: [['vertical','Vertical tilt'],['horizontal','Horizontal tilt'],['rotate','Rotate',-45,45],['scale','Scale',.5,2,1]]
+  Perspective: [['perspX','X position'],['perspY','Y position'],['perspZ','Z position'],['vertical','Vertical tilt'],['horizontal','Horizontal tilt'],
+    ['rotate','Rotate',-45,45],['skew','Skew'],['scale','Scale',.5,2,1]]
 };
 
 function slider(label, min, max, def, onInput) {
@@ -174,7 +178,8 @@ function list(el, arr, fields, head, sync) {
     el.append(item);
   });
 }
-const syncPoints = () => send({ points }), syncPicks = () => send({ picks });
+const syncPoints = () => { send({ points }); window.dispatchEvent(new Event('truescene:points')); };
+const syncPicks = () => send({ picks });
 const showPoints = () => list(box.Selective, points, [['r','Radius',.02,.6],['brightness','Brightness'],['contrast','Contrast'],['saturation','Saturation'],['structure','Structure']], (p, i) => `Point ${i + 1}`, syncPoints);
 const showPicks = () => list(box['Color equalizer'], picks, [['h','Hue'],['s','Saturation'],['l','Luminance']],
   p => `<i class="sw" style="background:rgb(${p.rgb})"></i>Picked color`, syncPicks);
@@ -232,7 +237,7 @@ document.getElementById('view').addEventListener('click', e => {
 
 // Manual depth points for Depth of Field: 0 = sharp, 1 = full blur around that spot
 const depthPoints = [], dpBox = box['Depth of field'].appendChild(document.createElement('div'));
-const syncDepth = () => send({ depthPoints });
+const syncDepth = () => { send({ depthPoints }); window.dispatchEvent(new Event('truescene:points')); };
 const showDepth = () => depthPoints.forEach(p => p.range ??= 0.2) || list(dpBox, depthPoints, [['depth', 'Depth', 0, 1], ['range', 'Depth range', 0.02, 0.8]], (p, i) => `Depth point ${i + 1}`, syncDepth);
 document.getElementById('view').addEventListener('click', e => {
   if (tool !== 'depth' || depthPoints.length >= 8) return;
@@ -246,53 +251,117 @@ connect(worker); window.exports = exports; // also usable from DevTools: exports
 const ex = document.createElement('details');
 ex.innerHTML = `<summary>Export</summary>
   <div class="exportdialog">
-  <div>
-  <label class="row"><span>Width</span><input id="exW" type="number" min="0" placeholder="Original"></label>
-  <label class="row"><span>Height</span><input id="exH" type="number" min="0" placeholder="Original"></label>
-  <label class="row"><span>Crop to size</span><input id="exCrop" type="checkbox"></label>
-  <label class="row"><span>Keep metadata</span><input id="exMeta" type="checkbox" checked></label>
-  <label class="row"><span>Watermark</span><input id="exWm" type="checkbox"></label>
-  <label class="row"><span>Logo</span><input id="exWmFile" type="file" accept="image/png,image/webp,image/svg+xml,image/jpeg"></label>
-  <label class="row"><span>Position</span><select id="exPos">${['top-left','top','top-right','left','center','right','bottom-left','bottom','bottom-right']
-    .map(p => `<option ${p === 'bottom-right' ? 'selected' : ''}>${p}</option>`).join('')}</select></label>
-  <label class="row"><span>Text</span><input id="exText" type="text" placeholder="© Your name"></label>
-  <label class="row"><span>Date</span><input id="exDate" type="checkbox"></label>
-  <label class="row"><span>Font</span><input id="exFont" type="text" value="system-ui"></label>
-  <label class="row"><span>Text color</span><input id="exColor" type="color" value="#ffffff"></label>
-  <label class="row"><span>Font weight</span><select id="exWeight"><option>100</option><option>300</option><option>400</option><option>500</option><option selected>600</option><option>700</option><option>900</option></select></label>
-  <label class="row"><span>Font width %</span><input id="exWidth" type="number" min="50" max="200" step="5" value="100"></label>
-  <label class="row"><span>Italic</span><input id="exItalic" type="checkbox"></label>
-  <label class="row"><span>Font shadow</span><input id="exShadow" type="checkbox" checked></label>
-  <label class="row"><span>Auto-save to folder</span><input id="exInto" type="checkbox"></label>
-  <label class="row"><span>Folder</span><input id="exDir" type="text" placeholder="Documents\VJDY Official\Truescene\Exported"></label>
-  <label class="row"><span>Format</span><select id="exFmt"><option value="image/jpeg">JPG</option><option value="image/png">PNG</option></select></label>
-  <label class="row"><span>Color space</span><select id="exSpace"><option value="srgb">sRGB</option><option value="display-p3">Display P3</option>
-    <option value="adobe-rgb">Adobe RGB (1998)</option><option value="prophoto">ProPhoto RGB</option><option value="colormatch">ColorMatch RGB</option>
-    <option value="cmyk">CMYK (JPG only)</option></select></label>
-  <div id="exSliders">
-    <button id="exSave">Save a copy</button>
+    <div class="ex-form">
+      <section class="ex-group">
+        <h4>Size &amp; metadata</h4>
+        <label class="row"><span>Width</span><input id="exW" type="number" min="0" placeholder="Original"></label>
+        <label class="row"><span>Height</span><input id="exH" type="number" min="0" placeholder="Original"></label>
+        <label class="row"><span>Crop to size</span><input id="exCrop" type="checkbox"></label>
+        <label class="row"><span>Keep metadata</span><input id="exMeta" type="checkbox" checked></label>
+      </section>
+      <section class="ex-group">
+        <h4>Output</h4>
+        <label class="row"><span>Format</span><select id="exFmt"><option value="image/jpeg">JPG</option><option value="image/png">PNG</option></select></label>
+        <label class="row"><span>Color space</span><select id="exSpace"><option value="srgb">sRGB</option><option value="display-p3">Display P3</option>
+          <option value="adobe-rgb">Adobe RGB (1998)</option><option value="prophoto">ProPhoto RGB</option><option value="colormatch">ColorMatch RGB</option>
+          <option value="cmyk">CMYK (JPG only)</option></select></label>
+        <label class="row"><span>Auto-save</span><input id="exInto" type="checkbox"></label>
+        <label class="row"><span>Folder</span><input id="exDir" type="text" placeholder="Documents\VJDY Official\Truescene\Exported"></label>
+      </section>
+      <section class="ex-group">
+        <h4>Watermark</h4>
+        <label class="row"><span>Watermark</span><input id="exWm" type="checkbox"></label>
+        <div class="row" style="height:auto;align-items:flex-start;margin:6px 0"><span>Logo</span><span style="display:flex;flex-wrap:wrap;justify-content:flex-end;gap:6px;width:170px">
+          <img id="exLogoImg" alt="No logo" style="width:100%;height:56px;object-fit:contain;border:1px dashed #888;border-radius:4px;font-size:10px;background:#8883">
+          <button type="button" id="exLogoOpen">Open</button><button type="button" id="exLogoRemove" disabled>Remove</button></span></div>
+        <label class="row"><span>Position</span><select id="exPos">${['top-left','top','top-right','left','center','right','bottom-left','bottom','bottom-right']
+          .map(p => `<option ${p === 'bottom-right' ? 'selected' : ''}>${p}</option>`).join('')}</select></label>
+        <label class="row"><span>Padding %</span><input id="exPad" type="number" min="0" max="20" step="0.5" value="3"></label>
+        <label class="row"><span>Tint logo</span><input id="exTint" type="checkbox"></label>
+        <label class="row"><span>Tint color</span><input id="exTintColor" type="color" value="#ffffff"></label>
+        <div id="exSliders" class="ex-sliders"></div>
+      </section>
+      <details class="ex-group ex-accordion" id="caption" open>
+        <summary>Caption</summary>
+        <div class="ex-group-body">
+        ${[['', 'Title', 3], ['Sub', 'Subtitle', 2], ['Date', 'Date', 1.6]].map(([k, name, size]) => `
+        <strong style="display:block;margin-top:8px">${name}</strong>
+        ${k === 'Date' ? '<label class="row"><span>Show date</span><input id="exDate" type="checkbox"></label>'
+          : `<label class="row"><span>Text</span><input id="${k ? 'exSub' : 'exText'}" type="text" placeholder="${k ? 'Subtitle' : '© Your name'}"></label>`}
+        <label class="row"><span>Font</span><input id="ex${k}Font" type="text" value="system-ui"></label>
+        <label class="row"><span>Size %</span><input id="ex${k}Size" type="number" min="0.5" max="15" step="0.1" value="${size}"></label>
+        <label class="row"><span>Color</span><input id="ex${k}Color" type="color" value="#ffffff"></label>
+        <label class="row"><span>Weight</span><select id="ex${k}Weight">${[100, 300, 400, 500, 600, 700, 900].map(w => `<option ${w === (k ? 400 : 600) ? 'selected' : ''}>${w}</option>`).join('')}</select></label>
+        <label class="row"><span>Italic</span><input id="ex${k}Italic" type="checkbox"></label>`).join('')}
+        <strong style="display:block;margin-top:8px">All text</strong>
+        <label class="row"><span>Font width %</span><input id="exWidth" type="number" min="50" max="200" step="5" value="100"></label>
+        <label class="row"><span>Font shadow</span><input id="exShadow" type="checkbox" checked></label>
+        </div>
+      </details>
     </div>
-  </div>
-  <canvas id="exPreview"></canvas>
+    <aside class="ex-side">
+      <canvas id="exPreview"></canvas>
+      <div class="ex-actions">
+        <button type="button" id="exQueue">Queue…</button>
+        <button type="button" id="exSave"><img src="icons/monosource/save.svg" class="tint" alt="">Export</button>
+      </div>
+    </aside>
   </div>`;
 document.getElementById('panels').append(ex);
 const $ = id => document.getElementById(id), pv = $('exPreview');
 const updatePreview = () => ex.open && exports.preview(pv).catch(() => {});
 $('exSliders').append(slider('Logo size', .03, .5, .15, v => { exports.size(v); updatePreview(); }),
-  slider('Logo opacity', .1, 1, .85, v => { exports.opacity(v); updatePreview(); }),
-  slider('Text size', .01, .1, .03, v => { exports.textsize(v); updatePreview(); }));
-$('exText').addEventListener('input', () => ex.dispatchEvent(new Event('change')));
+  slider('Logo opacity', .1, 1, .85, v => { exports.opacity(v); updatePreview(); }));
+// update while typing or picking a color
+ex.addEventListener('input', e => e.target.matches('[type=text], [type=number], [type=color]') && ex.dispatchEvent(new Event('change')));
+const textStyle = k => ({ font: $(`ex${k}Font`).value.trim() || 'system-ui', size: Math.min(15, Math.max(.5, +$(`ex${k}Size`).value || 2)) / 100,
+  color: $(`ex${k}Color`).value, weight: $(`ex${k}Weight`).value, italic: $(`ex${k}Italic`).checked });
 ex.addEventListener('change', () => {
   exports.resolution(+$('exW').value || 0, +$('exH').value || 0).crop($('exCrop').checked)
     .metadata($('exMeta').checked).watermark($('exWm').checked).position($('exPos').value)
     .text($('exText').value).date($('exDate').checked).format($('exFmt').value).colorspace($('exSpace').value)
-    .font($('exFont').value.trim() || 'system-ui').textstyle({ color: $('exColor').value, weight: $('exWeight').value,
-      stretch: Math.min(2, Math.max(.5, (+$('exWidth').value || 100) / 100)), italic: $('exItalic').checked, shadow: $('exShadow').checked }).exportintoDirectory($('exInto').checked).exportDirectory($('exDir').value.trim());
+    .textstyle({ title: textStyle(''), sub: { ...textStyle('Sub'), text: $('exSub').value }, dateStyle: textStyle('Date'),
+      pad: Math.min(20, Math.max(0, +$('exPad').value || 0)) / 100, tint: $('exTint').checked ? $('exTintColor').value : null,
+      stretch: Math.min(2, Math.max(.5, (+$('exWidth').value || 100) / 100)), shadow: $('exShadow').checked }).exportintoDirectory($('exInto').checked).exportDirectory($('exDir').value.trim());
   updatePreview();
 });
-$('exWmFile').onchange = async e => { if (e.target.files[0]) { await exports.loadwatermark(e.target.files[0]); $('exWm').checked = true; exports.watermark(true); updatePreview(); } };
+// watermark logo: preview, Open, Remove (remembered between launches)
+const LOGO_KEY = 'truescene.logo';
+async function setLogo(src) {
+  const img = new Image(); img.src = src; await img.decode();
+  const w = img.naturalWidth || 512, h = img.naturalHeight || 512, k = Math.min(1, 1000 / Math.max(w, h));
+  const c = document.createElement('canvas'); c.width = Math.round(w * k); c.height = Math.round(h * k);
+  c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); // also turns SVG into pixels
+  await exports.loadwatermark(c);
+  const data = c.toDataURL('image/png');
+  $('exLogoImg').src = data; $('exLogoRemove').disabled = false;
+  try { localStorage.setItem(LOGO_KEY, data); } catch { console.warn('Logo is too large to remember'); }
+  updatePreview();
+}
+$('exLogoOpen').onclick = async () => {
+  try {
+    const [handle] = await window.showOpenFilePicker({ types: [{ description: 'Logo image',
+      accept: { 'image/png': ['.png'], 'image/jpeg': ['.jpg', '.jpeg'], 'image/webp': ['.webp'], 'image/svg+xml': ['.svg'] } }] });
+    const url = URL.createObjectURL(await handle.getFile());
+    try { await setLogo(url); } finally { URL.revokeObjectURL(url); }
+    $('exWm').checked = true; exports.watermark(true); $('exWm').dispatchEvent(new Event('change', { bubbles: true }));
+  } catch (err) { if (err.name !== 'AbortError') window.notify?.('app', 'error', `Cannot open logo: ${err.message}`); }
+};
+$('exLogoRemove').onclick = () => {
+  exports.removewatermark(); $('exLogoImg').removeAttribute('src'); $('exLogoRemove').disabled = true;
+  try { localStorage.removeItem(LOGO_KEY); } catch {}
+  updatePreview();
+};
+try { const saved = localStorage.getItem(LOGO_KEY); if (saved) setLogo(saved).catch(console.warn); } catch {}
 ex.addEventListener('toggle', updatePreview);
-$('exSave').onclick = () => exports.saveascopy();
+$('exSave').onclick = async () => {
+  notify('image', 'busy', 'Exporting image…');
+  try {
+    const saved = await exports.saveascopy();
+    if (saved === null || saved?.canceled) notify('image', 'canceled', 'Image export canceled');
+    else notify('image', 'done', 'Image exported');
+  } catch (err) { notify('image', 'error', `Image export failed: ${err.message}`); }
+};
 $('file').addEventListener('change', e => e.target.files[0] && exports.source(e.target.files[0]));
 
 $('cubeIn').onchange = async e => {
@@ -310,14 +379,21 @@ import('./truescene-library.js').then(lib => {
     for (const [k, c] of Object.entries(controls)) c.set(p[k] ?? c.def);
     points.splice(0, Infinity, ...(p.points || [])); picks.splice(0, Infinity, ...(p.picks || [])); showPoints(); showPicks();
     depthPoints.splice(0, Infinity, ...(p.depthPoints || [])); showDepth(); loaders.forEach(l => l.load(p));
+    window.dispatchEvent(new Event('truescene:points'));
     const { lut, ...rest } = p; setLut(lut || null, false); send(rest); current = name;
   }
   window.applyEdits = applyState;
   window.openImage = async src => { // a File, or a path on disk: openImage('C:\\Photos\\IMG_0001.CR3')
     const f = typeof src === 'string' ? await lib.fileFromPath(src) : src;
-    current = null; exports.source(f); if (!(await loadImageFile(f))) return;
+    notify('open', 'busy', `Opening ${f.name}…`);
+    try {
+    current = null; exports.source(f); if (!(await loadImageFile(f))) throw new Error('could not decode the file');
     current = f.name; applyState((await lib.loadEdits(f.name))?.params || {});
     localStorage.setItem("SRC_PREVIOUS", src);
+    window.SRC_THISONE = src;
+    notify('open', 'done', `Loaded ${f.name}`);
+    return true;
+    } catch (err) { notify('open', 'error', `Cannot open ${f.name}: ${err.message}`); return false; }
   };
   window.rollback = async (steps = 1) => { const p = current && await lib.rollback(current, steps); if (p) applyState(p); };
 
@@ -360,6 +436,7 @@ worker.addEventListener('message', ({ data: m }) => {
 // Menu commands, settings, export dialog and monitors
 (await import('./truescene-app.js')).start(worker);
 (await import('./truescene-hdr.js')).start();
+(await import('./truescene-proof.js')).start(worker);
 (await import('./truescene-presets.js')).start({ state, send, loaders, box });
 
 // ---- 3D depth preview ----
@@ -390,6 +467,14 @@ let startY = 0;
 let startPanX = 0;
 let startPanY = 0;
 
+// Keep the image inside the viewport: pan is limited to the visible corners.
+function clampPan() {
+  const maxX = Math.max(0, (viewEl.offsetWidth * zoom - viewport.clientWidth) / 2);
+  const maxY = Math.max(0, (viewEl.offsetHeight * zoom - viewport.clientHeight) / 2);
+  panX = Math.max(-maxX, Math.min(maxX, panX));
+  panY = Math.max(-maxY, Math.min(maxY, panY));
+}
+
 function updateZoom() {
   viewEl.style.setProperty('--zoom', zoom);
   viewEl.style.setProperty('--pan-x', `${panX}px`);
@@ -398,6 +483,7 @@ function updateZoom() {
   zoomRange.value = Math.round(zoom * 100);
   zoomValue.textContent = `${Math.round(zoom * 100)}%`;
   requestAnimationFrame(drawNav);
+  window.dispatchEvent(new Event('truescene:view'));
 }
 
 // Navigator: thumbnail with a box around the visible area
@@ -420,6 +506,7 @@ function navMove(e) {
   const n = nav.getBoundingClientRect(), v = viewEl.getBoundingClientRect(), p = viewport.getBoundingClientRect();
   panX += p.left + p.width / 2 - (v.left + (e.clientX - n.left) / n.width * v.width);
   panY += p.top + p.height / 2 - (v.top + (e.clientY - n.top) / n.height * v.height);
+  clampPan();
   updateZoom();
 }
 viewEl.addEventListener('transitionend', drawNav);
@@ -436,7 +523,14 @@ worker.addEventListener('message', async ({ data: m }) => {
 window.addEventListener('resize', drawNav);
 
 function setZoom(value) {
+  const previous = zoom;
   zoom = Math.max(0.25, Math.min(4, value));
+  // keep the same focal point when zooming, then clamp the pan
+  if (previous > 0) {
+    panX *= zoom / previous;
+    panY *= zoom / previous;
+  }
+  clampPan();
   updateZoom();
 }
 
@@ -525,6 +619,7 @@ viewEl.addEventListener('pointermove', e => {
 
   panX = startPanX + dx;
   panY = startPanY + dy;
+  clampPan();
 
   updateZoom();
 });
@@ -557,6 +652,15 @@ viewEl.addEventListener('click', e => {
 
 
 updateZoom();
+
+// ---- Viewport guides + point markers (preview only) ----
+const { start: startOverlay } = await import('./truescene-overlay.js');
+startOverlay({
+  viewEl, viewport,
+  getPoints: () => points,
+  getDepthPoints: () => depthPoints,
+  panel: box.Grid,
+});
 </script>
 <script src="index.js"></script>
 </body>

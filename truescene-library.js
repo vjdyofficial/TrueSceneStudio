@@ -37,3 +37,16 @@ export function resolveDir(dir) {
   const d = dir && fs.existsSync(dir) ? dir : DEFAULT_EXPORT;
   fs.mkdirSync(d, { recursive: true }); return d;
 }
+
+
+// Supported image extensions shared by the library and batch export queue.
+export const SUPPORTED_IMAGE_EXTENSIONS = [
+  'jpg', 'jpeg', 'png', 'gif', 'bmp', 'heif', 'avif', 'webp', 'apng',
+  'dng', 'nef', 'nrw', 'cr2', 'cr3', 'crw', 'arw', 'raf', 'orf',
+  'rw2', 'pef', 'srw', 'raw', 'rwl', '3fr', 'iiq'
+];
+export const isSupportedImage = name =>
+  SUPPORTED_IMAGE_EXTENSIONS.includes(path.extname(String(name)).slice(1).toLowerCase());
+
+// Pick a stable display name without directory components.
+export const imageBaseName = name => path.basename(String(name), path.extname(String(name)));

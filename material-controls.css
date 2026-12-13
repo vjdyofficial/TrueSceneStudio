@@ -1,0 +1,87 @@
+/* Material Design checkbox and radio on native inputs */
+:root {
+  --md-primary: #4b4221;
+  --md-on-primary: #cec3b0;
+  --md-outline: #c7c2b4;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --md-primary: #ff4c96;
+    --md-on-primary: #481a2d;
+    --md-outline: #555e6c;
+  }
+}
+
+input[type="checkbox"],
+input[type="radio"] {
+  appearance: none;
+  display: inline-grid;
+  place-content: center;
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin: 0px;
+  border: 2px solid var(--md-outline);
+  background: transparent;
+  cursor: pointer;
+  transition: background-color .15s, border-color .15s, box-shadow .15s;
+}
+input[type="checkbox"] { border-radius: 2px; }
+input[type="radio"] { border-radius: 50%; }
+
+/* checkmark */
+input[type="checkbox"]::before {
+  content: "";
+  width: 4px;
+  height: 9px;
+  margin-top: -3px;
+  border: solid var(--md-on-primary);
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg) scale(0);
+  transition: transform .15s;
+}
+input[type="checkbox"]:checked,
+input[type="checkbox"]:indeterminate {
+  background: var(--md-primary);
+  border-color: var(--md-primary);
+}
+input[type="checkbox"]:checked::before { transform: rotate(45deg) scale(1); }
+input[type="checkbox"]:indeterminate::before {
+  width: 10px;
+  height: 0;
+  margin: 0;
+  border-width: 0 0 2px 0;
+  transform: scale(1);
+}
+
+/* radio dot */
+input[type="radio"]::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--md-primary);
+  transform: scale(0);
+  transition: transform .15s;
+}
+input[type="radio"]:checked { border-color: var(--md-primary); }
+input[type="radio"]:checked::before { transform: scale(1); }
+
+/* hover, focus and press halo */
+input[type="checkbox"]:hover,
+input[type="radio"]:hover {
+  box-shadow: 0 0 0 8px color-mix(in srgb, var(--md-primary) 8%, transparent);
+}
+input[type="checkbox"]:focus-visible,
+input[type="radio"]:focus-visible,
+input[type="checkbox"]:active,
+input[type="radio"]:active {
+  outline: none;
+  box-shadow: 0 0 0 10px color-mix(in srgb, var(--md-primary) 16%, transparent);
+}
+input[type="checkbox"]:disabled,
+input[type="radio"]:disabled {
+  opacity: .38;
+  cursor: default;
+  box-shadow: none;
+}

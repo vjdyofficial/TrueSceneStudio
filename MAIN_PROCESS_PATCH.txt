@@ -1,0 +1,59 @@
+// Add this IPC handler near your existing truescene:export handler.
+ipcMain.handle("truescene:choose-export-dir", async (e) => {
+  const win = BrowserWindow.fromWebContents(e.sender);
+  const result = await dialog.showOpenDialog(win, {
+    title: "Choose Export Folder",
+    properties: ["openDirectory", "createDirectory"]
+  });
+  return result.canceled ? null : result.filePaths[0];
+});
+
+// Replace your existing ipcMain.handle("truescene:export", ...) with this:
+ipcMain.handle("truescene:export", async (e, {
+  name, ext, data, space, quality, metadata, dir
+}) => {
+  if (space === "cmyk") {
+    ext = "jpg";
+    name = name.replace(/\.\w+$/, ".jpg");
+  }
+
+  const win = BrowserWindow.fromWebContents(e.sender);
+  let filePath;
+
+  if (dir) {
+    await fsp.mkdir(dir, { recursive: true });
+    const parsed = path.parse(path.basename(name));
+    filePath = path.join(dir, `${parsed.name}${parsed.ext}`);
+    let counter = 1;
+
+    while (fs.existsSync(filePath)) {
+      filePath = path.join(dir, `${parsed.name} (${counter++})${parsed.ext}`);
+    }
+  } else {
+    const result = await dialog.showSaveDialog(win, {
+      defaultPath: name,
+      filters: [{
+        name: ext.toUpperCase(),
+        extensions: ext === "jpg" ? ["jpg", "jpeg"] : [ext]
+      }]
+    });
+    if (result.canceled) return null;
+    filePath = result.filePath;
+  }
+
+  let img = sharp(Buffer.from(data));
+  if (metadata) img = img.keepExif();
+
+  if (space !== "srgb") {
+    const profile = ICC[space];
+    if (!profile) throw new Error(`Unsupported ICC profile: ${space}`);
+    img = img.withIccProfile(profile);
+  }
+
+  img = ext === "png"
+    ? img.png()
+    : img.jpeg({ quality, chromaSubsampling: "4:4:4" });
+
+  await img.toFile(filePath);
+  return filePath;
+});

@@ -11,19 +11,172 @@ export function start(worker) {
   document.head.insertAdjacentHTML('beforeend', `<style>
   #side .bar{display:none}
   dialog.ts{width:auto;max-height:85vh;overflow:auto;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--text)}
-  dialog.ts::backdrop{background:#0008} dialog.ts summary{pointer-events:none;list-style:none}
+  dialog.ts::backdrop{background:#0000} dialog.ts summary{display:none}
+  dialog.ts{padding-top:0!important}
+  dialog.ts.ts-export{width:min(920px,94vw);max-width:min(920px,94vw)}
+  dialog.ts.ts-queue-dialog{width:min(620px,94vw);max-width:min(620px,94vw)}
+  dialog.ts .ts-head{position:sticky;top:0;z-index:5;display:flex;justify-content:space-between;align-items:center;margin:0 -16px 8px;padding:8px 16px;background:var(--panel);border-bottom:1px solid var(--line)}
+  dialog.ts .ts-head h3{margin:0;font-size:15px}
   dialog.ts label{display:flex;justify-content:space-between;gap:8px;margin:6px 0}
+  .ts-queue{min-width:0}
+  .ts-queue-head,.ts-queue-actions{display:flex;align-items:center;justify-content:space-between;gap:8px}
+  .ts-queue-head .ts-queue-hint{color:var(--muted);font-size:12px;min-width:0}
+  .ts-queue #queueStart{background:var(--accent);border-color:transparent;color:var(--panel)}
+  .ts-queue #queueStart:disabled{opacity:.55}
+  .ts-queue-list{display:grid;gap:6px;max-height:190px;overflow:auto;margin:10px 0}
+  .ts-queue-item{display:flex;align-items:center;gap:8px;padding:7px 9px;border:1px solid var(--line);border-radius:6px}
+  .ts-queue-item .name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .ts-queue-item .state{font-size:12px;opacity:.75}
+  .ts-queue progress{width:100%;height:8px}
+  .ts-queue-path{display:flex;gap:6px;align-items:center}
+  .ts-queue-path input{flex:1;min-width:0}
   </style>`);
-  const dialog = () => {
+  const dialog = title => {
     const d = document.createElement('dialog'); d.className = 'ts';
-    d.innerHTML = '<form method="dialog"><button>Close</button></form>';
+    d.innerHTML = `<form method="dialog" class="ts-head"><h3>${title}</h3><button class="transparent_button"><img src="icons/monosource/close.svg" class="tint"></button></form>`;
     document.body.append(d); return d;
   };
   const show = d => { document.querySelectorAll('dialog.ts[open]').forEach(x => x.close()); d.showModal(); };
 
   // ---- Export dialog: reuses the existing export panel ----
-  const ex = $('exSave').closest('details'), exDlg = dialog();
+  const ex = $('exSave').closest('details'), exDlg = dialog('Export');
+  exDlg.classList.add('ts-export');
   exDlg.append(ex);
+  // ---- Batch export queue: its own dialog, reusing the current export settings ----
+  const queueSection = document.createElement('section');
+  queueSection.className = 'ts-queue';
+  queueSection.innerHTML = `
+    <div class="ts-queue-head">
+      <span class="ts-queue-hint">Each image is opened with its saved edits, then exported with the current settings.</span>
+      <span id="queueCount">0 files</span>
+    </div>
+    <input id="queueFiles" type="file" multiple hidden
+      accept="image/*,.dng,.nef,.nrw,.cr2,.cr3,.crw,.arw,.raf,.orf,.rw2,.pef,.srw,.raw,.rwl,.3fr,.iiq">
+    <div class="ts-queue-actions">
+      <button type="button" id="queueAdd">Add Images</button>
+      <button type="button" id="queueClear">Clear Queue</button>
+    </div>
+    <div id="queueList" class="ts-queue-list"><span class="state">No images queued.</span></div>
+    <label class="ts-queue-path">
+      <span>Save to</span>
+      <input id="queuePath" type="text" readonly placeholder="Choose destination folder">
+      <button type="button" id="queueBrowse">Browse</button>
+    </label>
+    <progress id="queueProgress" value="0" max="100"></progress>
+    <div class="ts-queue-actions">
+      <span id="queueStatus" aria-live="polite">Ready</span>
+      <div>
+        <button type="button" id="queueStart">Start Export</button>
+        <button type="button" id="queueStop" disabled>Stop</button>
+      </div>
+    </div>`;
+  const queueDlg = dialog('Queue Export');
+  queueDlg.classList.add('ts-queue-dialog');
+  queueDlg.append(queueSection);
+
+  const queue = [];
+  let queueDir = '', queueRunning = false, queuePauseRequested = false;
+  const q = id => queueSection.querySelector(`#${id}`);
+  const renderQueue = () => {
+    q('queueCount').textContent = `${queue.length} file${queue.length === 1 ? '' : 's'}`;
+    q('queueList').replaceChildren();
+    if (!queue.length) {
+      const empty = document.createElement('span'); empty.className = 'state';
+      empty.textContent = 'No images queued.'; q('queueList').append(empty); return;
+    }
+    queue.forEach((item, index) => {
+      const row = document.createElement('div'); row.className = 'ts-queue-item';
+      const name = document.createElement('span'); name.className = 'name'; name.textContent = item.file.name;
+      const state = document.createElement('span'); state.className = 'state'; state.textContent = item.status || 'Waiting';
+      row.append(name, state);
+      if (!queueRunning && item.status !== 'Done') {
+        const remove = document.createElement('button'); remove.type = 'button'; remove.textContent = '×';
+        remove.title = 'Remove from queue'; remove.onclick = () => { queue.splice(index, 1); renderQueue(); };
+        row.append(remove);
+      }
+      q('queueList').append(row);
+    });
+  };
+  q('queueAdd').onclick = () => q('queueFiles').click();
+  window.addtoQueue = files => {
+    const input = files?.target?.files || files;
+    for (let file of input || []) {
+      if (typeof file === 'string' || (file && !file.arrayBuffer && (file.fullPath || file.path))) {
+        try {
+          const fs = window.require('fs'), path = window.require('path');
+          const source = typeof file === 'string' ? file : file.fullPath || (file.name ? path.join(file.path, file.name) : file.path);
+          const stat = fs.statSync(source);
+          file = new File([fs.readFileSync(source)], path.basename(source), { lastModified: stat.mtimeMs });
+        } catch { continue; }
+      }
+      if (!file?.name) continue;
+      if (!/\.(jpe?g|png|gif|bmp|heif|avif|webp|apng|dng|nef|nrw|cr2|cr3|crw|arw|raf|orf|rw2|pef|srw|raw|rwl|3fr|iiq)$/i.test(file.name)) continue;
+      if (!queue.some(item => item.file.name === file.name && item.file.size === file.size && item.file.lastModified === file.lastModified)) {
+        queue.push({ file, status: 'Waiting' });
+      }
+    }
+    renderQueue();
+  };
+  q('queueFiles').onchange = event => {
+    window.addtoQueue(event.target.files);
+    event.target.value = '';
+  };
+  q('queueClear').onclick = () => {
+    if (queueRunning) return;
+    queue.splice(0, queue.length); q('queueProgress').value = 0;
+    q('queueStatus').textContent = 'Queue cleared'; renderQueue();
+  };
+  q('queueBrowse').onclick = async () => {
+    if (!ipc) { q('queueStatus').textContent = 'Folder picker requires Electron'; return; }
+    try {
+      const selected = await ipc.invoke('truescene:choose-export-dir');
+      if (selected) { queueDir = selected; q('queuePath').value = selected; }
+    } catch (error) { q('queueStatus').textContent = error.message; }
+  };
+  q('queueStop').onclick = () => {
+    if (!queueRunning) return;
+    queuePauseRequested = true;
+    q('queueStatus').textContent = 'Stopping after current image…';
+    q('queueStop').disabled = true;
+  };
+  q('queueStart').onclick = async () => {
+    if (queueRunning) return;
+    if (!queueDir) { q('queueStatus').textContent = 'Choose a destination folder first'; return; }
+    const pending = queue.filter(item => item.status !== 'Done');
+    if (!pending.length) { q('queueStatus').textContent = 'Nothing to export'; return; }
+    queueRunning = true; queuePauseRequested = false;
+    q('queueStart').disabled = true; q('queueStop').disabled = false; q('queueClear').disabled = true;
+    const total = pending.length, completedBefore = queue.filter(item => item.status === 'Done').length;
+    let completed = 0;
+    try {
+      for (const item of pending) {
+        if (queuePauseRequested) break;
+        item.status = 'Opening'; renderQueue();
+        const opened = await window.openImage?.(item.file);
+        if (opened === false) throw new Error(`Could not open ${item.file.name}`);
+        item.status = 'Exporting'; renderQueue();
+        await exports.saveascopy({ dir: queueDir });
+        item.status = 'Done'; completed++;
+        q('queueProgress').value = Math.round((completedBefore + completed) / queue.length * 100);
+        q('queueStatus').textContent = `Exported ${completedBefore + completed} of ${queue.length}`;
+        renderQueue();
+      }
+    } catch (error) {
+      const active = queue.find(item => item.status === 'Exporting' || item.status === 'Opening');
+      if (active) active.status = `Failed: ${error.message}`;
+      q('queueStatus').textContent = `Export stopped: ${error.message}`;
+    } finally {
+      queueRunning = false; queuePauseRequested = false;
+      q('queueStart').disabled = false; q('queueStop').disabled = true; q('queueClear').disabled = false;
+      if (queue.every(item => item.status === 'Done')) q('queueStatus').textContent = 'Queue completed';
+      else if (queue.some(item => item.status === 'Done')) q('queueStatus').textContent = 'Paused — Start Export to resume';
+      renderQueue();
+    }
+  };
+  renderQueue();
+  const queueExport = () => show(queueDlg);
+  $('exQueue').onclick = queueExport;
+
   const fields = [...ex.querySelectorAll('input[id]:not([type=file]), select[id]')];
   for (const f of fields) if (f.id in S.export) f[f.type === 'checkbox' ? 'checked' : 'value'] = S.export[f.id];
   ex.dispatchEvent(new Event('change'));
@@ -32,7 +185,7 @@ export function start(worker) {
   const exportCopy = () => { show(exDlg); ex.open = true; };
 
   // ---- Settings dialog ----
-  const set = dialog();
+  const set = dialog('Settings');
   const pick = (k, label, opts) => `<label>${label}<select data-k="${k}">${opts.map(([v, t]) => `<option value="${v}">${t}</option>`).join('')}</select></label>`;
   const check = (k, label) => `<label>${label}<input type="checkbox" data-k="${k}"></label>`;
   set.insertAdjacentHTML('beforeend', `
@@ -45,7 +198,9 @@ export function start(worker) {
       ${check('info', 'Photo properties')}${check('rgb', 'RGB bars')}${check('cmyk', 'CMYK bars')}${check('scopes', 'Histogram and color scopes')}</section>`);
   const settings = (section = 'preview') => {
     if (section === 'export') return exportCopy();
-    set.querySelectorAll('section').forEach(s => s.hidden = s.dataset.s !== section); show(set);
+    if (section === 'print') return window.app.printPDF();
+    if (section === 'lut') return window.app.lutSettings();
+    show(set); // preview and monitors share one dialog
   };
 
   // ---- Stage monitors ----
@@ -103,9 +258,12 @@ export function start(worker) {
       $('cubeIn').onchange({ target: { files: [new File([fs.readFileSync(path)], name)] } });
     },
     exportCUBE: () => file && worker.postMessage({ type: 'exportCube', size: 33 }),
-    exportCopy, settings,
+    exportCopy, queueExport, settings,
   };
   window.app = app;
+  import('./truescene-print.js').then(m => m.start({ dialog, show }));
+  window.lutWorker = worker;
+  import('./truescene-lut.js').then(m => m.start({ dialog, show }));
   window.saveCube = async text => {
     const name = `${(file?.name || 'truescene').replace(/\.[^.]+$/, '')}.cube`;
     try { await ipc.invoke('truescene:export-cube', { name, text }); }

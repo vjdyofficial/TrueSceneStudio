@@ -13,7 +13,7 @@
     "build": "electron-builder --win"
   },
   "build": {
-    "appId": "io.github.vjdyofficial.media.truescene",
+    "appId": "app.vjdyofficial.media.truescene",
     "productName": "TrueScene Studio",
     "icon": "icons/icon.ico",
     "asar": false,
@@ -23,6 +23,20 @@
     "win": {
       "icon": "icons/icon.ico",
       "fileAssociations": [
+        {
+          "ext": "tsc",
+          "name": "TrueScene Adjustment Preset",
+          "description": "TrueScene Adjustment Preset",
+          "icon": "icons/fileformat/iconfile_adjustment.ico",
+          "role": "Editor"
+        },
+        {
+          "ext": "cube",
+          "name": "TrueScene Color LUT Preset",
+          "description": "TrueScene Color LUT Preset",
+          "icon": "icons/fileformat/iconfile_cube.ico",
+          "role": "Editor"
+        },
         {
           "ext": "dng",
           "name": "TrueScene Digital Negative Raw",

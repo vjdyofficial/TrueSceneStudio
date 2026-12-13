@@ -20,17 +20,40 @@ function layout(sw, sh, o) { // fit inside w×h, or fill and crop the center whe
 function compose(bmp, L, o) {
   const c = new OffscreenCanvas(L.w, L.h), g = c.getContext('2d');
   g.imageSmoothingQuality = 'high'; g.drawImage(bmp, L.sx, L.sy, L.sW, L.sH, 0, 0, L.w, L.h);
-  const lines = o.watermark ? [o.text, o.date && new Date(source?.lastModified || Date.now()).toLocaleDateString()].filter(Boolean) : [];
-  if (o.watermark && (wm || lines.length)) { // logo, then text and date lines, as one block at the chosen position
-    const m = Math.min(L.w, L.h) * .03, lw = wm ? L.w * o.size : 0, lh = wm ? lw * wm.height / wm.width : 0, fs = Math.max(8, L.w * o.textSize);
-    g.font = `${o.italic ? 'italic ' : ''}${o.weight || 600} ${fs}px "${o.font}", system-ui, sans-serif`;
-    const sx = o.stretch || 1, tw = t => g.measureText(t).width * sx, bw = Math.max(lw, ...lines.map(tw)), gap = wm && lines.length ? fs * .3 : 0, bh = lh + gap + lines.length * fs * 1.3;
+  const style = { font: o.font, size: o.textSize, color: o.color, weight: 600, italic: false };
+  const lines = o.watermark ? [
+    [o.text, o.title], [o.sub?.text, o.sub],
+    [o.date && new Date(source?.lastModified || Date.now()).toLocaleDateString(), o.dateStyle],
+  ].filter(([t]) => t).map(([t, st = style]) => {
+    const fs = Math.max(8, L.w * st.size);
+    return { t, fs, color: st.color, font: `${st.italic ? 'italic ' : ''}${st.weight} ${fs}px "${st.font}", system-ui, sans-serif` };
+  }) : [];
+  if (o.watermark && (wm || lines.length)) { // logo, then title, subtitle and date, as one block at the chosen position
+    const m = Math.min(L.w, L.h) * (o.pad ?? .03), lw = wm ? L.w * o.size : 0, lh = wm ? lw * wm.height / wm.width : 0;
+    const sx = o.stretch || 1;
+    for (const line of lines) { g.font = line.font; line.w = g.measureText(line.t).width * sx; }
+    const gap = wm && lines.length ? lines[0].fs * .3 : 0, bw = Math.max(lw, ...lines.map(l => l.w));
+    const bh = lh + gap + lines.reduce((sum, l) => sum + l.fs * 1.3, 0);
     const left = o.pos.includes('left'), right = o.pos.includes('right');
     const x = left ? m : right ? L.w - bw - m : (L.w - bw) / 2, y = o.pos.includes('top') ? m : o.pos.includes('bottom') ? L.h - bh - m : (L.h - bh) / 2;
     const ax = w => left ? x : right ? x + bw - w : x + (bw - w) / 2;
-    g.globalAlpha = o.opacity; if (wm) g.drawImage(wm, ax(lw), y, lw, lh);
-    g.fillStyle = o.color; g.textBaseline = 'top'; g.shadowColor = o.shadow === false ? 'transparent' : 'rgba(0,0,0,.5)'; g.shadowBlur = fs * .3;
-    lines.forEach((t, i) => { g.save(); g.translate(ax(tw(t)), y + lh + gap + i * fs * 1.3); g.scale(sx, 1); g.fillText(t, 0, 0); g.restore(); });
+    g.globalAlpha = o.opacity;
+    if (wm) {
+      let logo = wm;
+      if (o.tint) { // keep the logo's shape, replace its colors
+        logo = new OffscreenCanvas(wm.width, wm.height);
+        const t = logo.getContext('2d'); t.drawImage(wm, 0, 0);
+        t.globalCompositeOperation = 'source-in'; t.fillStyle = o.tint; t.fillRect(0, 0, wm.width, wm.height);
+      }
+      g.drawImage(logo, ax(lw), y, lw, lh);
+    }
+    g.textBaseline = 'top'; g.shadowColor = o.shadow === false ? 'transparent' : 'rgba(0,0,0,.5)';
+    let ty = y + lh + gap;
+    for (const l of lines) {
+      g.save(); g.font = l.font; g.fillStyle = l.color; g.shadowBlur = l.fs * .3;
+      g.translate(ax(l.w), ty); g.scale(sx, 1); g.fillText(l.t, 0, 0); g.restore();
+      ty += l.fs * 1.3;
+    }
   }
   return c;
 }
@@ -60,6 +83,7 @@ export const exports = {
   crop(on = true) { this.o.crop = on; return this; },
   watermark(on = true) { this.o.watermark = on; return this; },
   async loadwatermark(file) { wm?.close?.(); wm = await createImageBitmap(file); return this; },
+  removewatermark() { wm?.close?.(); wm = null; return this; },
   position(p) { this.o.pos = p; return this; },  // top-left, top, top-right, left, center, right, bottom-left, bottom, bottom-right
   size(s) { this.o.size = s; return this; },     // logo width as a fraction of the image width
   opacity(a) { this.o.opacity = a; return this; },
@@ -85,14 +109,15 @@ export const exports = {
     const blob = await c.convertToBlob({ type: this.o.type, quality: this.o.quality });
     return this.o.metadata ? withMetadata(blob) : blob;
   },
-  async saveascopy(name) { // never overwrites the original
+  async saveascopy(options = {}) { // never overwrites the original; options: { dir, name }
+    if (typeof options === 'string') options = { name: options };
     const ext = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' }[this.o.type], q = this.o.quality, conv = this.o.space !== 'srgb';
-    const base = name || (source ? source.name.replace(/\.[^.]+$/, '') : 'truescene');
+    const base = options.name || (source ? source.name.replace(/\.[^.]+$/, '') : 'truescene');
     if (conv) this.o.quality = 1; const blob = await this.render(); this.o.quality = q; // max quality before ICC conversion
     const req = globalThis.require; // Electron with nodeIntegration: main process converts, encodes and saves
     if (req) return req('electron').ipcRenderer.invoke('truescene:export', { name: `${base}_copy.${ext}`, ext,
       data: new Uint8Array(await blob.arrayBuffer()), space: this.o.space, quality: Math.round(q * 100), metadata: this.o.metadata,
-      dir: this.o.intoDir ? (await import('./truescene-library.js')).resolveDir(this.o.dir) : null });
+      dir: options.dir || (this.o.intoDir ? (await import('./truescene-library.js')).resolveDir(this.o.dir) : null) });
     const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `${base}_copy.${ext}`; a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 2000);
   }

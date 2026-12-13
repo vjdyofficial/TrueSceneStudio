@@ -2,7 +2,7 @@
 .lib {
   font: 12px/16px 'Roboto', system-ui, sans-serif;
   user-select: none;
-  overflow: auto;
+  overflow: hidden;
 }
 
 .lib details,
@@ -23,7 +23,11 @@
 }
 
 /* replace the default marker with a small chevron */
-.lib summary { list-style: none; }
+.lib summary { 
+  list-style: none; 
+  padding: 4px !important;
+  height: 18px;
+}
 .lib summary::-webkit-details-marker { display: none; }
 .lib summary::before {
   content: "▸";
@@ -36,6 +40,11 @@
 
 .lib summary:hover,
 .lib .lib-file:hover { background: #8883; }
+
+.lib .lib-file {
+  padding: 4px !important;
+  height: 18px;
+}
 
 .lib .lib-file.selected { background: #4a90d955; }
 

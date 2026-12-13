@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Menu, shell } = require("electron");
+const { app, BrowserWindow, Menu, shell, nativeTheme } = require("electron");
 
 const { ipcMain, dialog } = require("electron");
 const path = require("path");
@@ -10,46 +10,46 @@ const fsp = require("fs").promises;
 app.setAppUserModelId("app.vjdyofficial.media.truescene");
 
 async function previewPrint() {
-    try {
-        // Generate PDF
-        const pdf = await mainWindow.webContents.printToPDF({
-            printBackground: true,
-            preferCSSPageSize: true,
+  try {
+    // Generate PDF
+    const pdf = await mainWindow.webContents.printToPDF({
+      printBackground: true,
+      preferCSSPageSize: true,
 
-            // Only print page 1
-            pageRanges: "1"
-        });
+      // Only print page 1
+      pageRanges: "1",
+    });
 
-        // Save temporary PDF
-        const pdfPath = path.join(
-            app.getPath("temp"),
-            `truescene-preview-${Date.now()}.pdf`
-        );
+    // Save temporary PDF
+    const pdfPath = path.join(
+      app.getPath("temp"),
+      `truescene-preview-${Date.now()}.pdf`,
+    );
 
-        await fsp.writeFile(pdfPath, pdf);
+    await fsp.writeFile(pdfPath, pdf);
 
-        // Open using the default PDF viewer
-        const error = await shell.openPath(pdfPath);
+    // Open using the default PDF viewer
+    const error = await shell.openPath(pdfPath);
 
-        if (error) {
-            throw new Error(error);
-        }
-
-        console.log("Print preview opened:", pdfPath);
-
-    } catch (error) {
-        console.error("Print preview failed:", error);
+    if (error) {
+      throw new Error(error);
     }
+
+    console.log("Print preview opened:", pdfPath);
+  } catch (error) {
+    console.error("Print preview failed:", error);
+  }
 }
 
 const ICC = {
-  "display-p3": "p3",
-  cmyk: "cmyk",
   srgb: path.join(__dirname, "profiles", "sRGB-v2-magic.icc"),
   "adobe-rgb": path.join(__dirname, "profiles", "AdobeRGB1998.icc"),
-  prophoto: path.join(__dirname, "profiles", "ProPhoto-v2-magic.icc"),
+  "display-p3": "p3",
   rec2020: path.join(__dirname, "profiles", "Rec2020-v2-magic.icc"),
+  rec709: path.join(__dirname, "profiles", "Rec709.icc"),
+  prophoto: path.join(__dirname, "profiles", "ProPhoto-v2-magic.icc"),
   colormatch: path.join(__dirname, "profiles", "ColorMatchRGB.icc"),
+  cmyk: "cmyk",
 };
 
 const packageJson = JSON.parse(
@@ -66,33 +66,85 @@ let splashWindowClose = false;
 
 ipcMain.handle(
   "truescene:export",
-  async (e, { name, ext, data, space, quality, metadata }) => {
-    if (space === "cmyk") {
-      ext = "jpg";
-      name = name.replace(/\.\w+$/, ".jpg");
-    } // CMYK only works in JPG
-    const win = BrowserWindow.fromWebContents(e.sender);
-    const { canceled, filePath } = await dialog.showSaveDialog(win, {
-      defaultPath: name,
-      filters: [
-        {
-          name: ext.toUpperCase(),
-          extensions: ext === "jpg" ? ["jpg", "jpeg"] : [ext],
-        },
-      ],
-    });
-    if (canceled) return null;
-    let img = sharp(Buffer.from(data));
-    if (metadata) img = img.keepExif();
-    if (space !== "srgb") img = img.withIccProfile(ICC[space]);
-    img =
-      ext === "png"
-        ? img.png()
-        : img.jpeg({ quality, chromaSubsampling: "4:4:4" });
-    await img.toFile(filePath);
-    return filePath;
+  async (e, { name, ext, data, space, quality, metadata, dir }) => {
+    try {
+      if (space === "cmyk") {
+        ext = "jpg";
+        name = name.replace(/\.\w+$/, ".jpg");
+      }
+
+      const win = BrowserWindow.fromWebContents(e.sender);
+      let filePath;
+
+      if (dir) {
+        await fsp.mkdir(dir, { recursive: true });
+
+        const safeName = path.basename(name);
+        filePath = path.join(dir, safeName);
+
+        // Avoid overwriting existing files
+        const parsed = path.parse(filePath);
+        let counter = 1;
+
+        while (fs.existsSync(filePath)) {
+          filePath = path.join(
+            parsed.dir,
+            `${parsed.name} (${counter++})${parsed.ext}`,
+          );
+        }
+      } else {
+        const result = await dialog.showSaveDialog(win, {
+          defaultPath: name,
+          filters: [
+            {
+              name: ext.toUpperCase(),
+              extensions: ext === "jpg" ? ["jpg", "jpeg"] : [ext],
+            },
+          ],
+        });
+
+        if (result.canceled) return null;
+        filePath = result.filePath;
+      }
+
+      let img = sharp(Buffer.from(data));
+
+      if (metadata) img = img.keepExif();
+
+      if (space !== "srgb") {
+        const profile = ICC[space];
+        if (!profile) throw new Error(`Unsupported ICC profile: ${space}`);
+        img = img.withIccProfile(profile);
+      }
+
+      img =
+        ext === "png"
+          ? img.png()
+          : img.jpeg({
+              quality,
+              chromaSubsampling: "4:4:4",
+            });
+
+      await img.toFile(filePath);
+
+      return filePath;
+    } catch (error) {
+      console.error("Export failed:", error);
+      throw error;
+    }
   },
 );
+
+ipcMain.handle("truescene:choose-export-dir", async (e) => {
+  const win = BrowserWindow.fromWebContents(e.sender);
+
+  const result = await dialog.showOpenDialog(win, {
+    title: "Choose Export Folder",
+    properties: ["openDirectory", "createDirectory"],
+  });
+
+  return result.canceled ? null : result.filePaths[0];
+});
 
 let mainWindow;
 let aboutWindow = [];
@@ -320,7 +372,7 @@ async function CloseWindowConfirmRemovePrev() {
     title: "TrueScene Studio",
     message: "Confirmation",
     detail:
-      "Are you sure you want to exit the application? your adjustments will be saved, " + 
+      "Are you sure you want to exit the application? your adjustments will be saved, " +
       "but the file you previously opened will not import the next time your launch the app.",
   });
 
@@ -329,6 +381,71 @@ async function CloseWindowConfirmRemovePrev() {
     app.exit(0);
   }
 }
+
+// App theme: 'system' | 'light' | 'dark'
+ipcMain.on("truescene:theme", (_e, theme) => {
+  if (["system", "light", "dark"].includes(theme))
+    nativeTheme.themeSource = theme;
+});
+
+// Export .cube
+ipcMain.handle("truescene:export-cube", async (e, { name, text }) => {
+  const win = BrowserWindow.fromWebContents(e.sender);
+  const { canceled, filePath } = await dialog.showSaveDialog(win, {
+    title: "Export CUBE",
+    defaultPath: path.join(app.getPath("documents"), name),
+    filters: [{ name: "CUBE LUT", extensions: ["cube"] }],
+  });
+  if (canceled) return null;
+  await fs.promises.writeFile(filePath, text, "utf8");
+  return filePath;
+});
+
+// Export Hald CLUT PNG (binary)
+ipcMain.handle("truescene:export-hald", async (e, { name, data }) => {
+  const win = BrowserWindow.fromWebContents(e.sender);
+  const { canceled, filePath } = await dialog.showSaveDialog(win, {
+    title: "Export Hald CLUT",
+    defaultPath: path.join(app.getPath("documents"), name),
+    filters: [{ name: "PNG image", extensions: ["png"] }],
+  });
+  if (canceled || !filePath) return null;
+  await fs.promises.writeFile(filePath, Buffer.from(data));
+  return filePath;
+});
+
+// Save / open TrueScene .tsc adjustment presets
+ipcMain.handle("truescene:save-preset", async (e, { name, text }) => {
+  const win = BrowserWindow.fromWebContents(e.sender);
+  const safeName = (name || "TrueScene Preset").replace(/[\\/:*?"<>|]+/g, "_");
+  const { canceled, filePath } = await dialog.showSaveDialog(win, {
+    title: "Save TrueScene Preset",
+    defaultPath: path.join(
+      app.getPath("documents"),
+      safeName.endsWith(".tsc") ? safeName : `${safeName}.tsc`,
+    ),
+    filters: [{ name: "TrueScene Preset", extensions: ["tsc"] }],
+  });
+  if (canceled || !filePath) return null;
+  await fs.promises.writeFile(filePath, text, "utf8");
+  return filePath;
+});
+
+ipcMain.handle("truescene:open-preset", async (e) => {
+  const win = BrowserWindow.fromWebContents(e.sender);
+  const { canceled, filePaths } = await dialog.showOpenDialog(win, {
+    title: "Open TrueScene Preset",
+    properties: ["openFile"],
+    filters: [{ name: "TrueScene Preset", extensions: ["tsc"] }],
+  });
+  if (canceled || !filePaths[0]) return null;
+  const filePath = filePaths[0];
+  return {
+    path: filePath,
+    name: path.basename(filePath, path.extname(filePath)),
+    text: await fs.promises.readFile(filePath, "utf8"),
+  };
+});
 
 function createWindow() {
   mainWindow = new BrowserWindow({
@@ -343,6 +460,7 @@ function createWindow() {
     webPreferences: {
       contextIsolation: false,
       noDeprecation: true,
+      devTools: !app.isPackaged,
       nodeIntegration: true,
       nodeIntegrationInWorker: true,
       preload: path.join(__dirname, "preload.js"),
@@ -372,15 +490,11 @@ function createWindow() {
                 filters: [
                   {
                     name: "Supported Images",
-                    extensions: [
-                      ...SUPPORTED_IMAGEFILES,
-                    ],
+                    extensions: [...SUPPORTED_IMAGEFILES],
                   },
                   {
                     name: "Raw Images",
-                    extensions: [
-                      ...SUPPORTED_RAWIMAGEFILES,
-                    ],
+                    extensions: [...SUPPORTED_RAWIMAGEFILES],
                   },
                 ],
               },
@@ -412,6 +526,14 @@ function createWindow() {
           },
         },
         {
+          label: "Reset Library",
+          click: () => {
+            settings.libraryPath = "";
+            saveSettings(settings);
+            mainWindow.webContents.send("library-setup", "");
+          },
+        },
+        {
           label: "Reset adjustments",
           click: () => mainWindow.webContents.send("action", "reset"),
         },
@@ -432,34 +554,49 @@ function createWindow() {
         },
       ],
     },
-    { label: 'Presets', click: run('presets') },
+    { label: "Presets", click: run("presets") },
     {
       label: "Settings",
-      submenu: [
-        {
-          label: "Preview",
-          accelerator: "CmdOrCtrl+,",
-          click: run("settings", "preview"),
-        },
-        { label: "Monitors", click: run("settings", "monitors") },
-      ],
+      click: run("settings"),
     },
     {
       label: "Export",
       submenu: [
-        { 
-          label: "As Image", 
-          accelerator: "CmdOrCtrl+Shift+E",
-          click: run("settings", "export") },
         {
-          label: "As LUT Preset",
-          accelerator: "CmdOrCtrl+Shift+F",
-          click: () => mainWindow.webContents.send("action", "exportCUBE"),
+          label: "Export...",
+          accelerator: "CmdOrCtrl+Shift+E",
+          click: run("settings", "export"),
         },
         {
-          label: "As PDF File to print",
+          label: "Queue",
+          submenu: [
+            {
+              label: "Add to Queue",
+              accelerator: "CmdOrCtrl+Q",
+              click: () => mainWindow.webContents.send("queueToExport"),
+            },
+            {
+              label: "Queue Export…",
+              accelerator: "CmdOrCtrl+Shift+Q",
+              click: run("queueExport"),
+            },
+          ],
+        },
+        {
+          label: "Lookup Table Format",
+          submenu: [
+            {
+              label: "Quick Export",
+              accelerator: "CmdOrCtrl+Shift+F",
+              click: () => mainWindow.webContents.send("action", "exportCUBE"),
+            },
+            { label: "Options...", click: run("settings", "lut") },
+          ],
+        },
+        {
+          label: "Print...",
           accelerator: "CmdOrCtrl+P",
-          click: () => previewPrint(),
+          click: run("printPDF"),
         },
       ],
     },
@@ -468,8 +605,17 @@ function createWindow() {
       submenu: [
         {
           label: "DevTools",
+          visible: !app.isPackaged,
           accelerator: "Ctrl+Shift+I",
           click: () => mainWindow.webContents.openDevTools(),
+        },
+        {
+          label: "Welcome",
+          click: () => createWelcome(),
+        },
+        {
+          label: "Documentation",
+          click: () => shell.openExternal("https://vjdyofficial.github.io/docs/truescene"),
         },
         {
           label: "About App",
@@ -534,6 +680,56 @@ function createSplash() {
   });
 }
 
+let WelcomeWindow;
+
+function createWelcome() {
+  WelcomeWindow = new BrowserWindow({
+    title: "Welcome",
+    useContentSize: true,
+    width: 800,
+    height: 600,
+    backgroundColor: "#00000000",
+    icon: path.join(__dirname, "icon.png"),
+    parent: mainWindow, // Make it a child of mainWindow
+    modal: true, // This blocks interaction with mainWindow
+    resizable: false,
+    show: false,
+    maximizable: false, // 🚫 no maximize button
+    minimizable: false,
+    titleBarStyle: "hidden",
+    titleBarOverlay: {
+      color: "#00000000",
+      symbolColor: "#ffffff",
+      height: 46,
+    },
+    autoHideMenuBar: true,
+    webPreferences: {
+      contextIsolation: false,
+      nodeIntegration: true,
+      devTools: false,
+    },
+  });
+
+  WelcomeWindow.loadFile("welcome.html");
+
+  WelcomeWindow.webContents.on("did-finish-load", () => {
+    WelcomeWindow.show();
+  });
+
+  WelcomeWindow.on("closed", () => {
+    settings.firsttime = false;
+    saveSettings(settings); // your existing JSON save function
+    WelcomeWindow = null;
+  });
+
+  ipcMain.on("action_dff9", (event) => {
+    if (WelcomeWindow && !WelcomeWindow.isDestroyed()) {
+      WelcomeWindow.destroy();
+      mainWindow.webContents.send("start-spotlight-tutorial");
+    }
+  });
+}
+
 function delay(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -550,7 +746,9 @@ function loadSettings() {
   try {
     return JSON.parse(fs.readFileSync(settingsPath, "utf8"));
   } catch {
-    return {}; // default
+    return {
+      firsttime: true,
+    }; // default
   }
 }
 
@@ -596,10 +794,6 @@ function loadWindowBounds() {
   });
 }
 
-function handleFile(filePath) {
-  mainWindow.webContents.send("import-image", filePath);
-}
-
 let SUPPORTED_RAWIMAGEFILES = [
   "dng",
   "nef",
@@ -630,10 +824,31 @@ let SUPPORTED_IMAGEFILES = [
   "apng",
 ];
 
+// ---- Library folder watcher (VS Code-style refresh) ----
+let libraryWatcher = null;
+let libraryWatchTimer = null;
+let libraryWatchPath = "";
+
+function handleFile(filePath) {
+  if (typeof filePath !== "string" || !detectFileSupport(filePath)) return;
+
+  if (filePath.includes(".cube")) {
+    mainWindow.webContents.send("cube", filePath);
+  } else if (filePath.toLowerCase().endsWith(".tsc")) {
+    mainWindow.webContents.send("preset-file", filePath);
+  } else {
+    mainWindow.webContents.send("import-image", filePath);
+  }
+}
+
 function detectFileSupport(arg) {
+  if (typeof arg !== "string") return false;
+  const ext = path.extname(arg).slice(1).toLowerCase();
   return (
-    SUPPORTED_IMAGEFILES.some((ext) => arg.toLowerCase().endsWith(ext)) ||
-    SUPPORTED_RAWIMAGEFILES.some((ext) => arg.toLowerCase().endsWith(ext))
+    SUPPORTED_IMAGEFILES.includes(ext) ||
+    SUPPORTED_RAWIMAGEFILES.includes(ext) ||
+    ext === "cube" ||
+    ext === "tsc"
   );
 }
 
@@ -703,6 +918,13 @@ if (!gotTheLock) {
     mainWindow.webContents.once("did-finish-load", async () => {
       splashWindowClose = true;
 
+      // restore the user's custom library on launch
+      if (settings.libraryPath && fs.existsSync(settings.libraryPath)) {
+        mainWindow.webContents.send("library-setup", settings.libraryPath);
+      } else {
+        mainWindow.webContents.send("library-setup");
+      }
+
       setTimeout(() => {
         splashWindow.destroy();
 
@@ -710,17 +932,15 @@ if (!gotTheLock) {
           (arg) => typeof arg === "string" && detectFileSupport(arg),
         );
 
-        mainWindow.webContents.send("openprevious");
-
         if (file) {
           handleFile(file);
+        } else {
+          mainWindow.webContents.send("openprevious");
         }
 
-        /*
-      if (settings.firsttime) {
-        createWelcome();
-      } 
-      */
+        if (settings.firsttime) {
+          createWelcome();
+        } 
       }, 3500);
 
       const gpuInfo = await app.getGPUInfo("basic");
@@ -736,6 +956,7 @@ if (!gotTheLock) {
 }
 
 app.on("window-all-closed", () => {
+  stopLibraryWatcher();
   if (process.platform !== "darwin") app.quit();
 });
 app.on("activate", () => {

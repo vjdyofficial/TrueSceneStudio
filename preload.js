@@ -1,7 +1,3 @@
-/* SFXSTUDIO PRELOAD SCRIPT                   */
-/* This is a script to use in every system    */
-/* for VJDY FM Sound Effects Studio App.      */
-
 const { ipcRenderer, app } = require("electron");
 
 const beforeUnloadHandler = (e) => {
@@ -9,7 +5,7 @@ const beforeUnloadHandler = (e) => {
     e.preventDefault();
     console.warn(
       "%cNavigation has been blocked.%c" +
-        "Sound Effects Studio causes unstable functionality and things might not work after reload. " +
+        "TrueScene Studio causes unstable functionality and things might not work after reload. " +
         "So, This warning will show to avoid causing bugs and unstable to its functionality. " +
         "To reload. You must restart the app. \n\n" +
         "This applies to all windows including " +
@@ -22,7 +18,7 @@ const beforeUnloadHandler = (e) => {
 
 navigation.navigate = (...args) => {
   console.warn(
-    "Sound Effects Studio is not allowed to navigate to other websites " +
+    "TrueScene Studio is not allowed to navigate to other websites " +
       "since this is a standalone application. I know it was built on " +
       "Chromium but we blocked it to prevent accessing the remote content " +
       "especially Node Modules was enabled and loaded on this application.",
@@ -44,7 +40,7 @@ window.close = () => {
 window.confirm = () => {
   console.warn(
     "%cNative Confirm has been blocked.%c" +
-      "Sound Effects Studio will not allowed to use the native confirm dialog. instead, use a custom dialog." +
+      "TrueScene Studio will not allowed to use the native confirm dialog. instead, use a custom dialog." +
       "font-weight: bold; font-size: 24px;",
     "font-weight: normal; font-size: 12px;",
   );

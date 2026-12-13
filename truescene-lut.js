@@ -1,0 +1,180 @@
+// LUT settings: .cube / Hald CLUT export, with a HALD preview and preview grid.
+const KEY = 'truescene.lut';
+const PREVIEW = 320;
+
+export function start({ dialog, show }) {
+  const P = { format: 'cube', size: 33, level: 8, grid: true, gridN: 8 };
+  try { Object.assign(P, JSON.parse(localStorage.getItem(KEY))); } catch {}
+  const d = dialog('LUT Export');
+  d.classList.add('ts-lut');
+  const pick = (k, label, list) => `<label data-row="${k}">${label}<select data-k="${k}">${list.map(([v, t]) => `<option value="${v}">${t}</option>`).join('')}</select></label>`;
+  d.insertAdjacentHTML('beforeend', `
+    ${pick('format', 'Format', [['cube', '.cube file'], ['hald', 'Hald CLUT (PNG)']])}
+    ${pick('size', 'CUBE size', [[17, '17'], [33, '33'], [65, '65']])}
+    ${pick('level', 'Hald level', [[8, '8 (512 × 512)'], [12, '12 (1728 × 1728)'], [16, '16 (4096 × 4096)']])}
+    <div class="lut-preview-wrap">
+      <canvas id="lutPreview" width="${PREVIEW}" height="${PREVIEW}"></canvas>
+      <canvas id="lutGrid" width="${PREVIEW}" height="${PREVIEW}"></canvas>
+      <span id="lutPreviewEmpty">HALD preview</span>
+    </div>
+    <label class="row"><span>Preview grid</span><input id="lutGridOn" type="checkbox"></label>
+    ${pick('gridN', 'Grid divisions', [[4, '4 × 4'], [8, '8 × 8'], [16, '16 × 16']])}
+    <button type="button">Export</button>`);
+
+  const preview = d.querySelector('#lutPreview');
+  const gridCanvas = d.querySelector('#lutGrid');
+  const empty = d.querySelector('#lutPreviewEmpty');
+  const gridOn = d.querySelector('#lutGridOn');
+
+  const rows = () => {
+    d.querySelector('[data-row=size]').style.display = P.format === 'cube' ? '' : 'none';
+    d.querySelector('[data-row=level]').style.display = P.format === 'hald' ? '' : 'none';
+  };
+
+  const store = () => {
+    try { localStorage.setItem(KEY, JSON.stringify(P)); } catch {}
+  };
+
+  const drawGrid = () => {
+    const g = gridCanvas.getContext('2d');
+    g.clearRect(0, 0, PREVIEW, PREVIEW);
+    if (!P.grid) return;
+    const n = Math.max(2, Math.min(32, +P.gridN || 8));
+    const step = (PREVIEW - 1) / n;
+    for (const [color, width] of [['rgba(0,0,0,.6)', 3], ['rgba(255,255,255,.8)', 1]]) {
+      g.strokeStyle = color;
+      g.lineWidth = width;
+      g.beginPath();
+      for (let i = 0; i <= n; i++) {
+        const p = i * step + 0.5;
+        g.moveTo(p, 0); g.lineTo(p, PREVIEW);
+        g.moveTo(0, p); g.lineTo(PREVIEW, p);
+      }
+      g.stroke();
+    }
+  };
+
+  // Build the Hald CLUT image data from a .cube text.
+  function haldImage(text, level) {
+    const v = [];
+    for (const line of text.split('\n')) {
+      const c = line.trim().split(/\s+/).map(Number);
+      if (c.length === 3 && c.every(Number.isFinite)) v.push(...c);
+    }
+    const n = Math.round(Math.cbrt(v.length / 3));
+    if (n < 2) throw new Error('empty LUT');
+    const m = level * level, side = level ** 3;
+    const img = new ImageData(side, side), at = [];
+    for (let i = 0; i < m; i++) { // where each output step falls in the source cube
+      const x = i / (m - 1) * (n - 1), lo = Math.min(n - 2, Math.floor(x));
+      at.push([lo, x - lo]);
+    }
+    let p = 0;
+    for (let b = 0; b < m; b++) for (let g = 0; g < m; g++) for (let r = 0; r < m; r++, p += 4) {
+      const [ri, rf] = at[r], [gi, gf] = at[g], [bi, bf] = at[b], o = (bi * n * n + gi * n + ri) * 3;
+      for (let c = 0; c < 3; c++) {
+        const mix = k => v[o + k + c] + (v[o + k + 3 + c] - v[o + k + c]) * rf;
+        const lo = mix(0) + (mix(n * 3) - mix(0)) * gf, hi = mix(n * n * 3) + (mix(n * n * 3 + n * 3) - mix(n * n * 3)) * gf;
+        img.data[p + c] = Math.round((lo + (hi - lo) * bf) * 255);
+      }
+      img.data[p + 3] = 255;
+    }
+    return { img, side };
+  }
+
+  const drawPreview = text => {
+    try {
+      const { img, side } = haldImage(text, 4);
+      const c = new OffscreenCanvas(side, side);
+      c.getContext('2d').putImageData(img, 0, 0);
+      const g = preview.getContext('2d');
+      g.imageSmoothingEnabled = false;
+      g.clearRect(0, 0, PREVIEW, PREVIEW);
+      g.drawImage(c, 0, 0, PREVIEW, PREVIEW);
+      empty.hidden = true;
+      drawGrid();
+    } catch (err) {
+      empty.hidden = false;
+      empty.textContent = `Preview failed: ${err.message}`;
+    }
+  };
+
+  const requestPreview = () => {
+    const file = document.getElementById('mName')?.textContent;
+    if (!file) {
+      empty.hidden = false;
+      empty.textContent = 'Open a photo to preview the LUT';
+      drawGrid();
+      return;
+    }
+    empty.hidden = false;
+    empty.textContent = 'Rendering HALD preview…';
+    window.lutWorker?.postMessage({ type: 'previewCube', size: 17 });
+  };
+
+  window.lutWorker?.addEventListener('message', ({ data: m }) => {
+    if (m.type !== 'cubePreview') return;
+    if (m.error || !m.text) {
+      empty.hidden = false;
+      empty.textContent = `Preview failed: ${m.error || 'no LUT'}`;
+      return;
+    }
+    drawPreview(m.text);
+  });
+
+  d.querySelectorAll('[data-k]').forEach(el => {
+    el.value = P[el.dataset.k];
+    el.onchange = () => {
+      P[el.dataset.k] = el.dataset.k === 'gridN' ? +el.value : el.value;
+      rows(); store();
+      if (el.dataset.k === 'gridN') drawGrid();
+      else requestPreview();
+    };
+  });
+  gridOn.checked = !!P.grid;
+  gridOn.onchange = () => { P.grid = gridOn.checked; store(); drawGrid(); };
+  rows();
+
+  let base = 'truescene';
+  // ask the worker for a cube; level 8 is exact (64 points), 12 and 16 are interpolated from 65
+  const run = () => {
+    const file = document.getElementById('mName')?.textContent;
+    if (!file) return notify('cube', 'error', 'Open a photo first');
+    notify('cube', 'busy', 'Exporting LUT…');
+    base = file.replace(/\.[^.]+$/, '');
+    const size = P.format === 'cube' ? +P.size : +P.level === 8 ? 64 : 65;
+    window.lutWorker.postMessage({ type: 'exportCube', size });
+  };
+
+  async function hald(text, level) {
+    const { img, side } = haldImage(text, level);
+    const canvas = new OffscreenCanvas(side, side);
+    canvas.getContext('2d').putImageData(img, 0, 0);
+    return new Uint8Array(await (await canvas.convertToBlob({ type: 'image/png' })).arrayBuffer());
+  }
+
+  window.saveCube = async cube => {
+    try {
+      const png = P.format === 'hald';
+      const data = png ? await hald(cube, +P.level) : cube;
+      const name = png ? `${base}_hald${P.level}.png` : `${base}.cube`;
+      let saved;
+      const ipc = window.require?.('electron').ipcRenderer;
+      try {
+        saved = png
+          ? await ipc.invoke('truescene:export-hald', { name, data })
+          : await ipc.invoke('truescene:export-cube', { name, text: data });
+      } catch { // no handler yet: normal download
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(new Blob([data], { type: png ? 'image/png' : 'text/plain' }));
+        a.download = name; a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+      }
+      if (saved === null) notify('cube', 'canceled', 'LUT export canceled');
+      else notify('cube', 'done', `Exported ${name}`);
+    } catch (err) { notify('cube', 'error', `LUT export failed: ${err.message}`); }
+  };
+  d.lastElementChild.onclick = run;
+  window.app.exportCUBE = run;
+  window.app.lutSettings = () => { show(d); requestPreview(); };
+}

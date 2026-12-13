@@ -1,9 +1,24 @@
-// Duotone colors + presets dialog (presets are kept in localStorage)
+// Duotone colors + presets dialog (localStorage list + .tsc files through IPC)
 const KEY = 'truescene.presets';
 const skip = /points|persp|crop|^lens|^dof/i; // photo-specific edits stay with the photo
 const duo = (duoShadow, duoHigh) => ({ duo: 1, duoShadow, duoHigh });
-const BUILTIN = { 'Duotone: Sunset': duo('#2b1055', '#ffb36b'), 'Duotone: Cyanotype': duo('#0b2545', '#e8f4f8'),
+const BUILTIN = { 'Default': { duo: 0, duoShadow: '#1b1f5e', duoHigh: '#ffd27a' },
+  'Duotone: Sunset': duo('#2b1055', '#ffb36b'), 'Duotone: Cyanotype': duo('#0b2545', '#e8f4f8'),
   'Duotone: Sepia': duo('#2e1b0f', '#f3e2c0'), 'Duotone: Neon': duo('#14002e', '#00f5d4') };
+
+const ipc = globalThis.require?.('electron').ipcRenderer;
+const fs = globalThis.require?.('fs');
+const path = globalThis.require?.('path');
+const pack = (name, params) => JSON.stringify({
+  format: 'truescene-preset', version: 1, name,
+  created: new Date().toISOString(), params,
+}, null, 2);
+const unpack = text => {
+  const data = JSON.parse(text);
+  const params = data?.params && typeof data.params === 'object' ? data.params : data;
+  if (!params || typeof params !== 'object' || Array.isArray(params)) throw new Error('not a TrueScene preset');
+  return { name: typeof data?.name === 'string' ? data.name : '', params };
+};
 
 export function start({ state, send, loaders, box }) {
   // color pickers under Effects
@@ -27,21 +42,65 @@ export function start({ state, send, loaders, box }) {
     window.applyEdits({ ...own, ...preset }); window.onEdit?.();
   };
 
+  const saveTsc = async (presetName, params) => {
+    const name = (presetName || 'Preset').trim() || 'Preset';
+    try {
+      const text = pack(name, params);
+      if (ipc) {
+        const saved = await ipc.invoke('truescene:save-preset', { name, text });
+        if (saved === null) window.notify?.('app', 'canceled', 'Preset save canceled');
+        else window.notify?.('app', 'done', `Preset saved: ${path.basename(saved)}`);
+      } else {
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+        a.download = `${name}.tsc`; a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+      }
+    } catch (err) { window.notify?.('app', 'error', `Preset save failed: ${err.message}`); }
+  };
+  const importTsc = (text, fallbackName) => {
+    try {
+      const { name, params } = unpack(text);
+      let n = (name || fallbackName || 'Preset').trim() || 'Preset';
+      for (let i = 2, base = n; saved[n]; i++) n = `${base} ${i}`;
+      saved[n] = params; store(); render();
+      window.notify?.('app', 'done', `Preset imported: ${n}`);
+    } catch (err) { window.notify?.('app', 'error', `Cannot read preset: ${err.message}`); }
+  };
+  const openTsc = async () => {
+    if (ipc) {
+      try {
+        const f = await ipc.invoke('truescene:open-preset');
+        if (f) importTsc(f.text, f.name);
+      } catch (err) { window.notify?.('app', 'error', `Cannot open preset: ${err.message}`); }
+    } else {
+      const input = document.createElement('input'); input.type = 'file'; input.accept = '.tsc';
+      input.onchange = async () => input.files[0] && importTsc(await input.files[0].text(), input.files[0].name.replace(/\.tsc$/i, ''));
+      input.click();
+    }
+  };
+
   const d = document.createElement('dialog'); d.className = 'ts';
-  d.innerHTML = '<form method="dialog"><button>Close</button></form><h3>Presets</h3><label><input type="text" placeholder="Preset name"><button type="button">Save current</button></label><div></div>';
+  d.innerHTML = '<form method="dialog" class="ts-head"><h3>Presets</h3><button class="transparent_button"><img src="icons/monosource/close.svg" class="tint"></button></form><label><input type="text" placeholder="Preset name"><button type="button">Save current</button></label><div class="preset-files"><button type="button" id="presetSaveFile">Save .tsc</button><button type="button" id="presetOpenFile">Open .tsc</button></div><div></div>';
   document.body.append(d);
   const [name, add] = d.querySelector('label').children, list = d.lastChild;
-  const button = (text, fn) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = text; b.onclick = fn; return b; };
+  d.querySelector('#presetSaveFile').onclick = () => saveTsc(name.value.trim() || 'Preset', look());
+  d.querySelector('#presetOpenFile').onclick = openTsc;
+  if (ipc && fs) ipc.on('preset-file', (_e, filePath) => {
+    try { importTsc(fs.readFileSync(filePath, 'utf8'), path.basename(filePath, path.extname(filePath))); }
+    catch (err) { window.notify?.('app', 'error', `Cannot read preset: ${err.message}`); }
+  });
+  const button = (text, fn) => { const b = document.createElement('button'); b.type = 'button'; b.className = "icon_button"; b.innerHTML = `<img src="icons/monosource/${text}.svg" class="tint">`; b.onclick = fn; return b; };
   const render = () => {
     list.replaceChildren(...[...Object.entries(saved), ...Object.entries(BUILTIN)].map(([n, p]) => {
       const row = document.createElement('label'), own = saved[n] === p;
       const title = document.createElement(own ? 'input' : 'span');
       title[own ? 'value' : 'textContent'] = n; title.style.flex = 1;
-      row.append(title, button('Apply', () => apply(p)));
+      row.append(title, button('check', () => apply(p)), button('save_as', () => saveTsc(n, p)));
       if (own) {
         title.onchange = () => { const t = title.value.trim(); if (t && !saved[t]) { saved[t] = p; delete saved[n]; store(); } render(); };
-        row.append(button('Update', () => { saved[n] = look(); store(); render(); }),
-          button('Delete', () => { delete saved[n]; store(); render(); }));
+        row.append(button('refresh', () => { saved[n] = look(); store(); render(); }),
+          button('delete', () => { delete saved[n]; store(); render(); }));
       }
       return row;
     }));
@@ -52,6 +111,7 @@ export function start({ state, send, loaders, box }) {
     saved[n] = look(); name.value = ''; store(); render();
   };
   window.app.presets = () => { document.querySelectorAll('dialog[open]').forEach(x => x.close()); render(); d.showModal(); };
-  const open = document.createElement('button'); open.textContent = 'Presets'; open.onclick = window.app.presets;
+  const open = document.createElement('button'); open.innerHTML = '<img src="icons/monosource/presets.svg" class="tint">'; open.onclick = window.app.presets;
   document.getElementById('tools').append(open);
+  open.title = "Manage Presets";
 }
