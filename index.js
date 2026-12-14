@@ -28,21 +28,30 @@ ipcRenderer.on("library-setup", (event, filePath) => {
       os.homedir(),
       "Documents",
       "VJDY Official",
-      "TrueScene"
+      "TrueScene",
     );
 
     if (!fs.existsSync(filePath)) {
       fs.mkdirSync(filePath, { recursive: true });
     }
-    functionLibrary(document.getElementById("librarydata"), {
-      onOpen: (filePath) => openImage(filePath),
-      // icons: { folder: "./icons/folder.png", image: "./icons/img.png", raw: "./icons/raw.png" }
-    }, filePath, "TrueScene Studio Data Files");
+    functionLibrary(
+      document.getElementById("librarydata"),
+      {
+        onOpen: (filePath) => openImage(filePath),
+        // icons: { folder: "./icons/folder.png", image: "./icons/img.png", raw: "./icons/raw.png" }
+      },
+      filePath,
+      "TrueScene Studio Data Files",
+    );
   } else {
-    functionLibrary(document.getElementById("librarydata"), {
-      onOpen: (filePath) => openImage(filePath), // your existing function
-      // icons: { folder: "./icons/folder.png", image: "./icons/img.png", raw: "./icons/raw.png" }
-    }, filePath);
+    functionLibrary(
+      document.getElementById("librarydata"),
+      {
+        onOpen: (filePath) => openImage(filePath), // your existing function
+        // icons: { folder: "./icons/folder.png", image: "./icons/img.png", raw: "./icons/raw.png" }
+      },
+      filePath,
+    );
   }
 });
 
@@ -63,8 +72,85 @@ ipcRenderer.on("removeprevious", (event) => {
 
 ipcRenderer.on("queueToExport", (event) => {
   window.addtoQueue([window.SRC_THISONE]);
+  alert("Photo was added to queue export.");
 });
 
 ipcRenderer.on("cube", (event, filePath) => {
   app.loadLUT(filePath);
+  alert("LUT Imported");
 });
+
+const scopeObserver = new MutationObserver((records) => {
+  try {
+    const vector = JSON.parse(document.body.dataset.vector);
+    const status = document.body.dataset.status;
+
+    document.dispatchEvent(
+      new CustomEvent("truescene:vector", {
+        detail: vector,
+      }),
+    );
+
+    document.title =
+      "TrueScene Studio - " +
+      status +
+      " - CB: " +
+      Number(vector.cb).toFixed(8) +
+      ", CR: " +
+      Number(vector.cr).toFixed(8) +
+      ", Samples: " +
+      Number(vector.samples).toFixed(0);
+  } catch (err) {
+    console.warn("TrueScene: Invalid vector data", err);
+  }
+});
+
+scopeObserver.observe(document.body, {
+  attributes: true,
+  attributeFilter: ["data-vector", "data-status"],
+});
+
+let activeInput = null;
+
+function setupColorInput(inp) {
+  if (inp.dataset.truesceneColorSetup === "true") return;
+
+  inp.dataset.truesceneColorSetup = "true";
+  inp.addEventListener("click", (e) => {
+    e.preventDefault();
+    activeInput = inp;
+    ipcRenderer.send("open-color-dialog", inp.value);
+  });
+}
+
+document.querySelectorAll("input[type=color]").forEach(setupColorInput);
+
+const colorInputObserver = new MutationObserver((records) => {
+  for (const record of records) {
+    for (const node of record.addedNodes) {
+      if (!(node instanceof Element)) continue;
+
+      if (node.matches("input[type=color]")) {
+        setupColorInput(node);
+      }
+
+      node.querySelectorAll("input[type=color]").forEach(setupColorInput);
+    }
+  }
+});
+
+colorInputObserver.observe(document.body, {
+  childList: true,
+  subtree: true,
+});
+
+ipcRenderer.on("apply-color", (event, color) => {
+  if (activeInput) {
+    activeInput.value = color;
+    activeInput.dispatchEvent(new Event("input", { bubbles: true }));
+    activeInput.dispatchEvent(new Event("change", { bubbles: true }));
+  }
+});
+
+document.getElementById('undo').onclick = () => { app.undo(); }
+document.getElementById('redo').onclick = () => { app.redo(); }

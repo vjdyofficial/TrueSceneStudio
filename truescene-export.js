@@ -26,14 +26,14 @@ function compose(bmp, L, o) {
     [o.date && new Date(source?.lastModified || Date.now()).toLocaleDateString(), o.dateStyle],
   ].filter(([t]) => t).map(([t, st = style]) => {
     const fs = Math.max(8, L.w * st.size);
-    return { t, fs, color: st.color, font: `${st.italic ? 'italic ' : ''}${st.weight} ${fs}px "${st.font}", system-ui, sans-serif` };
+    return { t, fs, color: st.color, ls: `${fs * (st.spacing || 0)}px`, lh: st.line || 1.3, font: `${st.italic ? 'italic ' : ''}${st.weight} ${fs}px "${st.font}", system-ui, sans-serif` };
   }) : [];
   if (o.watermark && (wm || lines.length)) { // logo, then title, subtitle and date, as one block at the chosen position
     const m = Math.min(L.w, L.h) * (o.pad ?? .03), lw = wm ? L.w * o.size : 0, lh = wm ? lw * wm.height / wm.width : 0;
     const sx = o.stretch || 1;
-    for (const line of lines) { g.font = line.font; line.w = g.measureText(line.t).width * sx; }
+    for (const line of lines) { g.font = line.font; g.letterSpacing = line.ls; line.w = g.measureText(line.t).width * sx; }
     const gap = wm && lines.length ? lines[0].fs * .3 : 0, bw = Math.max(lw, ...lines.map(l => l.w));
-    const bh = lh + gap + lines.reduce((sum, l) => sum + l.fs * 1.3, 0);
+    const bh = lh + gap + lines.reduce((sum, l) => sum + l.fs * l.lh, 0);
     const left = o.pos.includes('left'), right = o.pos.includes('right');
     const x = left ? m : right ? L.w - bw - m : (L.w - bw) / 2, y = o.pos.includes('top') ? m : o.pos.includes('bottom') ? L.h - bh - m : (L.h - bh) / 2;
     const ax = w => left ? x : right ? x + bw - w : x + (bw - w) / 2;
@@ -50,9 +50,9 @@ function compose(bmp, L, o) {
     g.textBaseline = 'top'; g.shadowColor = o.shadow === false ? 'transparent' : 'rgba(0,0,0,.5)';
     let ty = y + lh + gap;
     for (const l of lines) {
-      g.save(); g.font = l.font; g.fillStyle = l.color; g.shadowBlur = l.fs * .3;
+      g.save(); g.font = l.font; g.fillStyle = l.color; g.letterSpacing = l.ls; g.shadowBlur = l.fs * .3;
       g.translate(ax(l.w), ty); g.scale(sx, 1); g.fillText(l.t, 0, 0); g.restore();
-      ty += l.fs * 1.3;
+      ty += l.fs * l.lh;
     }
   }
   return c;

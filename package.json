@@ -31,6 +31,13 @@
           "role": "Editor"
         },
         {
+          "ext": "bmsk",
+          "name": "TrueScene Brush Mask",
+          "description": "TrueScene Brush Mask",
+          "icon": "icons/fileformat/iconfile_brushmask.ico",
+          "role": "Editor"
+        },
+        {
           "ext": "cube",
           "name": "TrueScene Color LUT Preset",
           "description": "TrueScene Color LUT Preset",

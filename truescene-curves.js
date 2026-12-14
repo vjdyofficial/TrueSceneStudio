@@ -1,9 +1,9 @@
-// TrueScene Studio — Curves editor (Global, Red, Green, Blue)
+// TrueScene Studio — Curves editor (Global, Luminance, Red, Green, Blue)
 // Points are [x, y] in 0..1 (x = input, y = output). The first and last points stay on the left and right edges.
 // The spline here must match curve() in truescene-worker.js so the drawn line is the line that gets rendered.
 
-const CHANNELS = [['master', 'Global', '#e6e4df'], ['r', 'Red', '#e04848'], ['g', 'Green', '#3fc85a'], ['b', 'Blue', '#4a78f0']];
-const DEFAULT = () => ({ master: [[0, 0], [1, 1]], r: [[0, 0], [1, 1]], g: [[0, 0], [1, 1]], b: [[0, 0], [1, 1]] });
+const CHANNELS = [['master', 'Global', '#e6e4df'], ['lum', 'Luminance', '#f4d35e'], ['r', 'Red', '#e04848'], ['g', 'Green', '#3fc85a'], ['b', 'Blue', '#4a78f0']];
+const DEFAULT = () => ({ master: [[0, 0], [1, 1]], lum: [[0, 0], [1, 1]], r: [[0, 0], [1, 1]], g: [[0, 0], [1, 1]], b: [[0, 0], [1, 1]] });
 const MAX_POINTS = 12, MIN_GAP = 0.01, STEP = 1 / 255;
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 
@@ -27,21 +27,21 @@ export function sampleCurve(pts, n = 256) {
 }
 
 // Curves panel: channel tabs, an SVG graph, numeric Input/Output boxes, and keyboard editing.
-// Mouse: click empty space to add a point, drag to move, double-click a point to remove it.
+// Mouse: click empty space to add a point, drag to move, right-click a point to remove it.
 // Keyboard (when the graph is focused): arrows nudge (Shift = 10x), Delete removes, Escape deselects.
 export function curveEditor(el, send) {
-  let curves = DEFAULT(), ch = 'master', sel = -1, dragging = false;
+  let curves = DEFAULT(), ch = 'master', sel = -1, dragging = false, histogram = null;
   const color = () => CHANNELS.find(c => c[0] === ch)[2];
   const list = () => curves[ch];
 
   el.innerHTML = `
     <div class="tabs">${CHANNELS.map(([k, n]) => `<button data-ch="${k}">${n}</button>`).join('')}</div>
-    <svg class="curve" viewBox="0 0 256 256" tabindex="0" aria-label="Curve graph"
+    <svg class="curve" viewBox="0 0 256 256" tabindex="0" aria-label="Curve graph with histogram"
       style="width:100%;aspect-ratio:1;display:block;background:#111;border-radius:6px;touch-action:none;cursor:crosshair;color:var(--muted)"></svg>
     <div class="row"><span>Input</span><input class="num in" type="number" min="0" max="255" step="1" disabled></div>
     <div class="row"><span>Output</span><input class="num out" type="number" min="0" max="255" step="1" disabled></div>
     <div class="bar" style="margin:6px 0 2px"><button class="rm" disabled>Remove point</button><button class="reset">Reset channel</button></div>
-    <p class="hint" style="color:var(--muted);font-size:11px;margin:4px 0">Click to add · drag to move · double-click or Delete to remove · arrows nudge</p>`;
+    <p class="hint" style="color:var(--muted);font-size:11px;margin:4px 0">Click to add · drag to move · right-click or Delete to remove · arrows nudge</p>`;
 
   const svg = el.querySelector('svg'), inBox = el.querySelector('.in'), outBox = el.querySelector('.out'), rm = el.querySelector('.rm');
   const X = x => x * 256, Y = y => 256 - y * 256;
@@ -50,6 +50,15 @@ export function curveEditor(el, send) {
     const pts = list(), c = color(); let s = '';
     for (let i = 1; i < 4; i++) s += `<line x1="${i * 64}" y1="0" x2="${i * 64}" y2="256" stroke="rgba(255,255,255,.12)"/>`
       + `<line x1="0" y1="${i * 64}" x2="256" y2="${i * 64}" stroke="rgba(255,255,255,.12)"/>`;
+    const channels = ch === 'master' ? [0, 1, 2] : [ch === 'lum' ? 3 : ({ r: 0, g: 1, b: 2 })[ch]];
+    const histogramColors = ['#e04848', '#3fc85a', '#4a78f0', '#bbbbbb'];
+    for (const index of channels) {
+      const bins = histogram?.channels?.[index];
+      if (!bins) continue;
+      const max = histogram.max || 1;
+      const points = Array.from(bins, (n, i) => `${(i / 255 * 256).toFixed(1)},${(256 - Math.min(1, n / max) * 210).toFixed(1)}`).join(' ');
+      s += `<polygon points="0,256 ${points} 256,256" fill="${histogramColors[index]}" fill-opacity=".2" stroke="${histogramColors[index]}" stroke-opacity=".55" stroke-width="1"/>`;
+    }
     s += `<line x1="0" y1="256" x2="256" y2="0" stroke="rgba(255,255,255,.22)" stroke-dasharray="4 4"/>`; // no change
     const samples = sampleCurve(pts, 64);
     s += `<polyline fill="none" stroke="${c}" stroke-width="2" points="${Array.from(samples, (y, i) => `${i * 256 / 63},${Y(y)}`).join(' ')}"/>`;
@@ -92,6 +101,7 @@ export function curveEditor(el, send) {
   const hitIndex = e => { const v = e.target.getAttribute && e.target.getAttribute('data-i'); return v == null ? -1 : +v; };
 
   svg.addEventListener('pointerdown', e => {
+    if (e.button !== 0) return;
     svg.focus(); const hit = hitIndex(e);
     if (hit >= 0) sel = hit;
     else { const k = add(local(e)); if (k < 0) return; sel = k; }
@@ -99,7 +109,7 @@ export function curveEditor(el, send) {
   });
   svg.addEventListener('pointermove', e => { if (dragging && sel >= 0) { move(sel, local(e)); commit(); } });
   svg.addEventListener('pointerup', () => { dragging = false; });
-  svg.addEventListener('dblclick', e => { const i = hitIndex(e); if (i >= 0) remove(i); });
+  svg.addEventListener('contextmenu', e => { const i = hitIndex(e); if (i >= 0) { e.preventDefault(); remove(i); } });
 
   svg.addEventListener('keydown', e => {
     if (sel < 0 && !['Delete', 'Backspace'].includes(e.key)) return;
@@ -121,5 +131,8 @@ export function curveEditor(el, send) {
 
   draw();
   // Called by the page when a photo's saved edits are restored (or reset to defaults for a new photo)
-  return { load(p) { curves = { ...DEFAULT(), ...(p.curves || {}) }; sel = -1; draw(); } };
+  return {
+    load(p) { curves = { ...DEFAULT(), ...(p.curves || {}) }; sel = -1; draw(); },
+    setHistogram(value) { histogram = value; draw(); }
+  };
 }

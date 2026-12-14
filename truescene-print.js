@@ -9,31 +9,75 @@ const PAGES = {
 };
 
 export function start({ dialog, show }) {
-  const P = { page: 'A4', orientation: 'portrait', margin: 10, fit: 'contain' };
+  const P = { page: 'A4', orientation: 'portrait', margin: 10, fit: 'contain', design: 'default',
+    polaroidSize: 6, polaroidFont: 'handwriting', polaroidWeight: 400, polaroidItalic: false, copies: 1 };
   try { Object.assign(P, JSON.parse(localStorage.getItem(KEY))); } catch {}
+  P.polaroidSize = Math.min(15, Math.max(2, +P.polaroidSize || 6));
+  P.polaroidFont = ['handwriting', 'serif', 'sans-serif', 'monospace'].includes(P.polaroidFont) ? P.polaroidFont : 'handwriting';
+  P.polaroidWeight = [300, 400, 600, 700].includes(+P.polaroidWeight) ? +P.polaroidWeight : 400;
+  P.polaroidItalic = !!P.polaroidItalic;
+  P.copies = Math.min(6, Math.max(1, Math.round(+P.copies || 1)));
   const d = dialog('Print');
   const pick = (k, label, list) => `<label>${label}<select data-k="${k}">${list.map(([v, t]) => `<option value="${v}">${t}</option>`).join('')}</select></label>`;
   d.insertAdjacentHTML('beforeend', `
     ${pick('page', 'Page size', Object.keys(PAGES).map(n => [n, n]))}
     ${pick('orientation', 'Orientation', [['portrait', 'Portrait'], ['landscape', 'Landscape']])}
     <label>Margin (mm)<input type="number" data-k="margin" min="0" max="40" step="1"></label>
+    ${pick('design', 'Design', [['default', 'Default'], ['polaroid', 'Polaroid'], ['filmstrip', 'Filmstrip']])}
+    <div id="polaroidOptions">
+      ${pick('polaroidSize', 'Caption size (mm)', [[2,'2'],[3,'3'],[4,'4'],[5,'5'],[6,'6'],[7,'7'],[8,'8'],[9,'9'],[10,'10'],[12,'12'],[15,'15']])}
+      ${pick('polaroidFont', 'Caption style', [['handwriting','Handwriting'],['serif','Serif'],['sans-serif','Sans serif'],['monospace','Monospace']])}
+      ${pick('polaroidWeight', 'Caption weight', [[300,'Light'],[400,'Regular'],[600,'Semi-bold'],[700,'Bold']])}
+      <label>Italic<input type="checkbox" data-k="polaroidItalic"></label>
+      ${pick('copies', 'Pieces per page', [[1,'1'],[2,'2'],[3,'3'],[4,'4'],[5,'5'],[6,'6']])}
+    </div>
     ${pick('fit', 'Photo', [['contain', 'Fit whole photo'], ['cover', 'Fill page (crops)']])}
-    <div style="margin:12px auto;background:#fff;border:1px solid #999;box-sizing:border-box;width:fit-content"></div>
+    <div id="printPreview" style="margin:12px auto;background:#fff;border:1px solid #999;box-sizing:border-box;width:fit-content"></div>
     <button type="button">Print in system dialog</button>`);
-  const sheet = d.querySelector('div:not([class])'), go = d.lastElementChild;
+  const sheet = d.querySelector('#printPreview'), go = d.lastElementChild;
   const size = () => P.orientation === 'landscape' ? [...PAGES[P.page]].reverse() : PAGES[P.page];
   const margin = () => Math.min(40, Math.max(0, +P.margin || 0));
   let url = '';
 
+  // one layout for preview and print; u() turns millimetres into CSS lengths
+  const layout = u => {
+    const img = `<img src="${url}" style="display:block;width:100%;height:100%;min-height:0;object-fit:${P.fit}">`;
+    const box = 'box-sizing:border-box;width:100%;height:100%;position:relative;-webkit-print-color-adjust:exact;print-color-adjust:exact';
+    if (P.design === 'polaroid') {
+      const name = (document.getElementById('mName')?.textContent || '').replace(/\.[^.]+$/, '');
+      const safeName = name.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+      const fonts = { handwriting: "'Segoe Print','Bradley Hand',cursive", serif: 'Georgia,serif',
+        'sans-serif': 'Arial,sans-serif', monospace: "'Courier New',monospace" };
+      return `<div style="${box};display:flex;flex-direction:column;background:#fff;border:${u(.3)} solid #ccc;padding:${u(6)} ${u(6)} 0">${img}
+        <div style="flex:none;height:${u(24)};line-height:${u(24)};text-align:center;white-space:nowrap;overflow:hidden;color:#333;font-family:${fonts[P.polaroidFont]};font-size:${u(P.polaroidSize)};font-weight:${P.polaroidWeight};font-style:${P.polaroidItalic ? 'italic' : 'normal'}">${safeName}</div></div>`;
+    }
+    if (P.design === 'filmstrip') {
+      const holes = side => `<div style="position:absolute;left:0;right:0;${side}:${u(3)};height:${u(5)};background:repeating-linear-gradient(90deg,transparent 0 ${u(3)},#fff ${u(3)} ${u(7)},transparent ${u(7)} ${u(10)})"></div>`;
+      return `<div style="${box};background:#111;padding:${u(11)} ${u(4)}">${holes('top')}${img}${holes('bottom')}</div>`;
+    }
+    return img;
+  };
+  const polaroidGrid = u => {
+    const count = P.copies, [w, h] = size();
+    const columns = Math.min(count, Math.ceil(Math.sqrt(count * w / h)));
+    const rows = Math.ceil(count / columns);
+    const pieces = Array.from({ length: count }, () =>
+      `<div style="min-width:0;min-height:0">${layout(u)}</div>`).join('');
+    return `<div style="display:grid;width:100%;height:100%;grid-template-columns:repeat(${columns},minmax(0,1fr));grid-template-rows:repeat(${rows},minmax(0,1fr));gap:${u(4)}">${pieces}</div>`;
+  };
+
   const preview = () => { // page drawn to scale
     const [w, h] = size(), k = 240 / Math.max(w, h), m = margin() * k;
     sheet.style.width = `${w * k}px`; sheet.style.height = `${h * k}px`; sheet.style.padding = `${m}px`;
-    sheet.innerHTML = url ? `<img src="${url}" style="display:block;width:100%;height:100%;object-fit:${P.fit}">` : '';
+    sheet.innerHTML = url ? (P.design === 'polaroid' ? polaroidGrid(mm => `${mm * k}px`) : layout(mm => `${mm * k}px`)) : '';
+    d.querySelector('#polaroidOptions').hidden = P.design !== 'polaroid';
   };
   d.querySelectorAll('[data-k]').forEach(el => {
-    el.value = P[el.dataset.k];
+    if (el.type === 'checkbox') el.checked = !!P[el.dataset.k];
+    else el.value = P[el.dataset.k];
     el.oninput = () => {
-      P[el.dataset.k] = el.value;
+      P[el.dataset.k] = el.type === 'checkbox' ? el.checked
+        : el.type === 'number' || ['copies', 'polaroidSize', 'polaroidWeight'].includes(el.dataset.k) ? +el.value : el.value;
       try { localStorage.setItem(KEY, JSON.stringify(P)); } catch {}
       preview();
     };
@@ -43,18 +87,21 @@ export function start({ dialog, show }) {
     if (!url) return;
     const [w, h] = size(), page = document.createElement('div'), style = document.createElement('style');
     page.id = 'printPage';
-    page.innerHTML = `<img src="${url}">`;
+    const printed = P.design === 'polaroid' ? polaroidGrid(mm => `${mm}mm`) : layout(mm => `${mm}mm`);
+    page.innerHTML = `<section class="print-copy">${printed}</section>`;
     style.textContent = `#printPage{display:none}
       @page{size:${w}mm ${h}mm;margin:0}
       @media print{
         html,body{display:block!important;margin:0!important;padding:0!important;width:auto!important;height:auto!important;overflow:visible!important;background:#fff!important}
         body>*:not(#printPage){display:none!important}
-        #printPage{display:block!important;box-sizing:border-box;width:${w}mm;height:${h - 0.5}mm;padding:${margin()}mm;overflow:hidden}
+        #printPage{display:block!important;width:${w}mm;height:auto;overflow:visible}
+        #printPage .print-copy{display:block!important;box-sizing:border-box;width:${w}mm;height:${h - 0.5}mm;padding:${margin()}mm;overflow:hidden;break-after:page;page-break-after:always}
+        #printPage .print-copy:last-child{break-after:auto;page-break-after:auto}
         #printPage,#printPage *{visibility:visible!important}
-        #printPage img{display:block;width:100%;height:100%;object-fit:${P.fit}}
+        #printPage img{display:block}
       }`;
     document.head.append(style); document.body.append(page);
-    await page.firstChild.decode();
+    await Promise.all([...page.querySelectorAll('img')].map(img => img.decode()));
     const done = () => { page.remove(); style.remove(); };
     const ipc = window.require?.('electron').ipcRenderer;
     let saved;

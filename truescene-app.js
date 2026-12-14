@@ -3,11 +3,18 @@ import { exports, snapshot } from './truescene-export.js';
 const ipc = window.require?.('electron').ipcRenderer;
 const $ = id => document.getElementById(id);
 const KEY = 'truescene.settings';
-const S = { previewMax: 1600, interval: 500, theme: 'system', navigator: true, scopes: true, info: true, rgb: true, cmyk: true, export: {} };
+const S = { previewMax: 512, interval: 500, theme: 'system', navigator: true, scopes: true, cie: 'auto', info: true, rgb: true, cmyk: true, export: {} };
 try { Object.assign(S, JSON.parse(localStorage.getItem(KEY))); } catch {}
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch {} };
 
 export function start(worker) {
+  // the small preview became the default: move older saved settings over once
+  if (!S.small) { S.small = true; S.previewMax = 512; save(); }
+  // full quality waits until the control is released
+  for (const id of ['side', 'viewport']) document.getElementById(id)?.addEventListener('pointerdown', () => worker.postMessage({ type: 'hold', on: true }), true);
+  const release = () => worker.postMessage({ type: 'hold', on: false });
+  for (const type of ['pointerup', 'pointercancel']) window.addEventListener(type, release, true);
+  window.addEventListener('blur', release); // only when the window itself loses focus
   document.head.insertAdjacentHTML('beforeend', `<style>
   #side .bar{display:none}
   dialog.ts{width:auto;max-height:85vh;overflow:auto;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--text)}
@@ -73,6 +80,16 @@ export function start(worker) {
   const queueDlg = dialog('Queue Export');
   queueDlg.classList.add('ts-queue-dialog');
   queueDlg.append(queueSection);
+  // which adjustments the queued photos get
+  const adjustRow = document.createElement('label'), adjust = document.createElement('select');
+  adjustRow.append('Adjustments', adjust); queueSection.prepend(adjustRow);
+  const fillAdjust = () => {
+    const picked = adjust.value;
+    let names = []; try { names = Object.keys(JSON.parse(localStorage.getItem('truescene.presets')) || {}); } catch {}
+    adjust.replaceChildren(new Option("Own Edits", 'saved'), new Option('None (original)', 'none'),
+      ...names.map(n => new Option(`Preset: ${n}`, `preset:${n}`)));
+    if ([...adjust.options].some(o => o.value === picked)) adjust.value = picked;
+  };
 
   const queue = [];
   let queueDir = '', queueRunning = false, queuePauseRequested = false;
@@ -90,7 +107,9 @@ export function start(worker) {
       const state = document.createElement('span'); state.className = 'state'; state.textContent = item.status || 'Waiting';
       row.append(name, state);
       if (!queueRunning && item.status !== 'Done') {
-        const remove = document.createElement('button'); remove.type = 'button'; remove.textContent = '×';
+        const remove = document.createElement('button'); remove.type = 'button'; 
+        remove.className = "icon_button"
+        remove.innerHTML = '<img src="icons/monosource/close.svg" class="tint">';
         remove.title = 'Remove from queue'; remove.onclick = () => { queue.splice(index, 1); renderQueue(); };
         row.append(remove);
       }
@@ -148,14 +167,15 @@ export function start(worker) {
     q('queueStart').disabled = true; q('queueStop').disabled = false; q('queueClear').disabled = true;
     const total = pending.length, completedBefore = queue.filter(item => item.status === 'Done').length;
     let completed = 0;
+    let background;
     try {
+      const { createBackground } = await import('./truescene-background.js');
+      background = await createBackground(exports);
       for (const item of pending) {
         if (queuePauseRequested) break;
         item.status = 'Opening'; renderQueue();
-        const opened = await window.openImage?.(item.file);
-        if (opened === false) throw new Error(`Could not open ${item.file.name}`);
         item.status = 'Exporting'; renderQueue();
-        await exports.saveascopy({ dir: queueDir });
+        await background.export(item.file, queueDir, adjust.value);
         item.status = 'Done'; completed++;
         q('queueProgress').value = Math.round((completedBefore + completed) / queue.length * 100);
         q('queueStatus').textContent = `Exported ${completedBefore + completed} of ${queue.length}`;
@@ -166,6 +186,7 @@ export function start(worker) {
       if (active) active.status = `Failed: ${error.message}`;
       q('queueStatus').textContent = `Export stopped: ${error.message}`;
     } finally {
+      background?.close();
       queueRunning = false; queuePauseRequested = false;
       q('queueStart').disabled = false; q('queueStop').disabled = true; q('queueClear').disabled = false;
       if (queue.every(item => item.status === 'Done')) q('queueStatus').textContent = 'Queue completed';
@@ -174,7 +195,7 @@ export function start(worker) {
     }
   };
   renderQueue();
-  const queueExport = () => show(queueDlg);
+  const queueExport = () => { fillAdjust(); show(queueDlg); };
   $('exQueue').onclick = queueExport;
 
   const fields = [...ex.querySelectorAll('input[id]:not([type=file]), select[id]')];
@@ -190,12 +211,12 @@ export function start(worker) {
   const check = (k, label) => `<label>${label}<input type="checkbox" data-k="${k}"></label>`;
   set.insertAdjacentHTML('beforeend', `
     <section data-s="preview"><h3>Preview</h3>
-      ${pick('previewMax', 'Render size while editing', [[800, '800 px'], [1000, '1000 px'], [1600, '1600 px'], [2400, '2400 px'], [100000, 'Full']])}
+      ${pick('previewMax', 'Render size while editing', [[512, '512 px'], [800, '800 px'], [1000, '1000 px'], [1600, '1600 px'], [2400, '2400 px'], [100000, 'Full']])}
       ${pick('interval', 'Blur render interval', [[100, '100 ms'], [250, '250 ms'], [500, '500 ms'], [1000, '1 second']])}
       ${pick('theme', 'App theme', [['system', 'System'], ['light', 'Light'], ['dark', 'Dark']])}
       ${check('navigator', 'Zoom navigator')}</section>
     <section data-s="monitors"><h3>Monitors</h3>
-      ${check('info', 'Photo properties')}${check('rgb', 'RGB bars')}${check('cmyk', 'CMYK bars')}${check('scopes', 'Histogram and color scopes')}</section>`);
+      ${check('info', 'Photo properties')}${check('rgb', 'RGB bars')}${check('cmyk', 'CMYK bars')}${check('scopes', 'Histogram and color scopes')}${pick('cie', 'CIE chart color space', [['auto', 'Auto (follows proof)'], ['srgb', 'sRGB'], ['adobe', 'Adobe RGB'], ['p3', 'Display P3'], ['prophoto', 'ProPhoto RGB']])}</section>`);
   const settings = (section = 'preview') => {
     if (section === 'export') return exportCopy();
     if (section === 'print') return window.app.printPDF();
@@ -209,6 +230,8 @@ export function start(worker) {
   $('stage').append(info);
   let file = null;
   const apply = () => {
+    window.cieSpace = S.cie;
+    worker.postMessage({ type: 'params', params: {} }); // redraw the scopes
     worker.postMessage({ type: 'settings', previewMax: +S.previewMax, interval: +S.interval });
     ipc?.send('truescene:theme', S.theme);
     $('nav').style.display = S.navigator ? '' : 'none';
@@ -279,12 +302,7 @@ export function start(worker) {
       title: "Security Warning",
       message: "Are you sure you want to reset all adjustments?",
       onConfirm: () => {
-        document
-          .getElementById("side")
-          .querySelectorAll("input[type=range]")
-          .forEach((id) => {
-            id.dispatchEvent(new Event("dbclick"));
-          });
+        applyEdits({ duo: 0, duoShadow: '#1b1f5e', duoHigh: '#ffd27a' });
       },
     });
   };

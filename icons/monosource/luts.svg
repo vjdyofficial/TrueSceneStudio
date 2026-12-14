@@ -1,0 +1,9 @@
+<svg width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+<path d="M4 20H18V22H4C3.45 22 2.97956 21.8038 2.58789 21.4121C2.19622 21.0204 2 20.55 2 20V6H4V20ZM20 2C20.55 2 21.0204 2.19622 21.4121 2.58789C21.8038 2.97956 22 3.45 22 4V16C22 16.55 21.8038 17.0204 21.4121 17.4121C21.0204 17.8038 20.55 18 20 18H8C7.45 18 6.97956 17.8038 6.58789 17.4121C6.19622 17.0204 6 16.55 6 16V4C6 3.45 6.19622 2.97956 6.58789 2.58789C6.97956 2.19622 7.45 2 8 2H20ZM8 4V16H20V4H8Z" fill="black"/>
+<rect x="9" y="13" width="2" height="2" fill="black"/>
+<rect x="9" y="9" width="2" height="2" fill="black"/>
+<rect x="9" y="5" width="2" height="2" fill="black"/>
+<rect x="17" y="13" width="2" height="2" fill="black"/>
+<rect x="17" y="9" width="2" height="2" fill="black"/>
+<rect x="17" y="5" width="2" height="2" fill="black"/>
+</svg>

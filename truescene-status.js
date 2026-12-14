@@ -29,7 +29,7 @@ window.addEventListener('DOMContentLoaded', () => {
     bar.textContent = text; bar.title = text;
     bar.dataset.task = task; bar.dataset.state = state;
     bar.style.borderLeftColor = colors[state];
-    document.title = "TrueScene Studio - " + text;
+    document.body.dataset.status = text;
   };
   show({ task: 'app', state: 'done', text: 'Ready' });
   window.addEventListener('truescene:status', e => show(e.detail));

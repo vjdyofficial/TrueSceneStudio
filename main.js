@@ -9,6 +9,8 @@ const fsp = require("fs").promises;
 
 app.setAppUserModelId("app.vjdyofficial.media.truescene");
 
+
+
 async function previewPrint() {
   try {
     // Generate PDF
@@ -346,38 +348,44 @@ ipcMain.handle("choice-dialog", async (event, options) => {
   return result.response === 1; // true if Confirm
 });
 
+ipcMain.handle("truescene:confirm", async (event, options = {}) => {
+  const win = BrowserWindow.fromWebContents(event.sender) || mainWindow || null;
+  const config = typeof options === "string" ? { message: options } : options;
+  const confirmLabel = config.confirmLabel || "Yes";
+  const cancelLabel = config.cancelLabel || "Cancel";
+
+  const result = await dialog.showMessageBox(win, {
+    type: config.type || "question",
+    buttons: [cancelLabel, confirmLabel],
+    defaultId: config.defaultId ?? 1,
+    cancelId: config.cancelId ?? 0,
+    title: "TrueScene Studio",
+    message: config.title || "Confirmation",
+    detail: config.message || "",
+  });
+
+  return result.response === 1;
+});
+
 async function CloseWindowConfirm() {
   const result = await dialog.showMessageBox(mainWindow || null, {
     type: "question",
-    buttons: ["Cancel", "Yes"],
+    buttons: ["Cancel", "Exit only", "Close File and Exit", "Restart"],
     defaultId: 1,
     cancelId: 0,
     title: "TrueScene Studio",
-    message: "Confirmation",
+    message: "What are you going to do?",
     detail:
-      "Are you sure you want to exit the application? your adjustments will be saved.",
+      "Your adjustments will be saved to go back for later and sooner.",
   });
 
   if (result.response === 1) {
     app.exit(0);
-  }
-}
-
-async function CloseWindowConfirmRemovePrev() {
-  const result = await dialog.showMessageBox(mainWindow || null, {
-    type: "question",
-    buttons: ["Cancel", "Yes"],
-    defaultId: 1,
-    cancelId: 0,
-    title: "TrueScene Studio",
-    message: "Confirmation",
-    detail:
-      "Are you sure you want to exit the application? your adjustments will be saved, " +
-      "but the file you previously opened will not import the next time your launch the app.",
-  });
-
-  if (result.response === 1) {
-    mainWindow.webContents.send("openprevious");
+  } else if (result.response === 2) {
+    mainWindow?.webContents.send("removeprevious");
+    app.exit(0);
+  } else if (result.response === 3) {
+    app.relaunch();
     app.exit(0);
   }
 }
@@ -394,7 +402,7 @@ ipcMain.handle("truescene:export-cube", async (e, { name, text }) => {
   const { canceled, filePath } = await dialog.showSaveDialog(win, {
     title: "Export CUBE",
     defaultPath: path.join(app.getPath("documents"), name),
-    filters: [{ name: "CUBE LUT", extensions: ["cube"] }],
+    filters: [{ name: "TrueScene Color LUT Preset", extensions: ["cube"] }],
   });
   if (canceled) return null;
   await fs.promises.writeFile(filePath, text, "utf8");
@@ -479,8 +487,11 @@ function createWindow() {
     {
       label: "File",
       submenu: [
+        { label: "Undo", accelerator: "CmdOrCtrl+Z", click: run("undo") },
+        { label: "Redo", accelerator: "CmdOrCtrl+Y", click: run("redo") },
         {
           label: "Import Image...",
+          accelerator: "CmdOrCtrl+O",
           click: async () => {
             const { canceled, filePaths } = await dialog.showOpenDialog(
               mainWindow,
@@ -502,6 +513,28 @@ function createWindow() {
 
             if (!canceled && filePaths[0]) {
               mainWindow.webContents.send("import-image", filePaths[0]);
+            }
+          },
+        },
+        {
+          label: "Import LUT...",
+          click: async () => {
+            const { canceled, filePaths } = await dialog.showOpenDialog(
+              mainWindow,
+              {
+                title: "Import LUT",
+                properties: ["openFile"],
+                filters: [
+                  {
+                    name: "TrueScene Color LUT Preset",
+                    extensions: ["cube"],
+                  },
+                ],
+              },
+            );
+
+            if (!canceled && filePaths[0]) {
+              mainWindow.webContents.send("cube", filePaths[0]);
             }
           },
         },
@@ -535,17 +568,13 @@ function createWindow() {
         },
         {
           label: "Reset adjustments",
+          accelerator: "CmdOrCtrl+Shift+R",
           click: () => mainWindow.webContents.send("action", "reset"),
         },
         {
           label: "Exit",
           accelerator: "Alt+F4",
           click: () => CloseWindowConfirm(),
-        },
-        {
-          label: "Exit and Close File",
-          accelerator: "Ctrl+W",
-          click: () => CloseWindowConfirmRemovePrev(),
         },
         {
           label: "Restart",
@@ -615,7 +644,8 @@ function createWindow() {
         },
         {
           label: "Documentation",
-          click: () => shell.openExternal("https://vjdyofficial.github.io/docs/truescene"),
+          click: () =>
+            shell.openExternal("https://vjdyofficial.github.io/docs/truescene"),
         },
         {
           label: "About App",
@@ -868,6 +898,80 @@ async function createWindows() {
   loadWindowBounds();
 }
 
+let colorWindow;
+
+function createColorWindow() {
+  return new Promise((resolve) => {
+    colorWindow = new BrowserWindow({
+      title: "Dialogs - Color Picker",
+      width: 640,
+      minWidth: 640,
+      maxWidth: 640,
+      height: 480,
+      minHeight: 480,
+      maxHeight: 480,
+      parent: mainWindow, // Make it a child of mainWindow
+      modal: true, // This blocks interaction with mainWindow
+      show: false,
+      alwaysOnTop: false,
+      resizable: true, // ✅ can resize
+      maximizable: false, // 🚫 no maximize button
+      minimizable: false,
+      skipTaskbar: false,
+      closable: true,
+      icon: path.join(__dirname, "icon.png"),
+      skipTaskbar: true,
+      autoHideMenuBar: true, // 🪄 This hides the menu bar!
+
+      webPreferences: {
+        preload: path.join(__dirname, "preload.js"),
+        nodeIntegration: true,
+        contextIsolation: false,
+        devTools: !app.isPackaged,
+      },
+    });
+    ["maximize"].forEach((evt) => {
+      colorWindow.on(evt, (e) => {
+        e.preventDefault();
+      });
+    });
+
+    colorWindow.webContents.on("render-process-gone", (event, details) => {
+      console.error("⚠️ Renderer process gone!", details);
+      colorWindow.destroy(); // Destroy the main window to prevent further issues
+      colorWindow = null;
+    });
+
+    colorWindow.on("close", (e) => {
+      e.preventDefault();
+      colorWindow.destroy(); // Destroy the main window to prevent further issues
+      colorWindow = null;
+    });
+
+    colorWindow.loadFile("colorpicker.html");
+    colorWindow.webContents.once("did-finish-load", () => {
+      colorWindow.show();
+      resolve();
+    });
+  });
+}
+
+ipcMain.on("color-selected", (event, color) => {
+  colorWindow.destroy();
+  colorWindow = null;
+  mainWindow.webContents.send("apply-color", color);
+});
+
+ipcMain.on("colorpicker-close", (event) => {
+  colorWindow.destroy();
+  colorWindow = null;
+});
+
+ipcMain.on("open-color-dialog", async (event, currentColor) => {
+  await createColorWindow();
+  colorWindow.webContents.send("current-color", currentColor);
+});
+
 const gotTheLock = app.requestSingleInstanceLock();
 
 if (!gotTheLock) {
@@ -940,7 +1044,7 @@ if (!gotTheLock) {
 
         if (settings.firsttime) {
           createWelcome();
-        } 
+        }
       }, 3500);
 
       const gpuInfo = await app.getGPUInfo("basic");
@@ -961,4 +1065,49 @@ app.on("window-all-closed", () => {
 });
 app.on("activate", () => {
   if (BrowserWindow.getAllWindows().length === 0) createWindow();
+});
+
+// Library right-click menu
+ipcMain.handle("truescene:file-menu", async (e, { file }) => {
+  const win = BrowserWindow.fromWebContents(e.sender);
+  const info = await fsp.stat(file);
+  if (!info.isFile()) return null;
+  return new Promise((resolve, reject) => {
+    let chosen = false;
+    const item = (label, action) => ({
+      label,
+      click: () => {
+        chosen = true;
+        Promise.resolve().then(action).then(resolve, reject);
+      },
+    });
+    Menu.buildFromTemplate([
+      item("Open in external app", async () => {
+        const problem = await shell.openPath(file);
+        if (problem) throw new Error(problem);
+      }),
+      item("Reveal in file explorer", () => shell.showItemInFolder(file)),
+      { type: "separator" },
+      item("Move to Recycle Bin", async () => {
+        await shell.trashItem(path.normalize(file));
+        return "removed";
+      }),
+      item("Delete permanently…", async () => {
+        const { response } = await dialog.showMessageBox(win, {
+          type: "warning",
+          message: `Delete "${path.basename(file)}" permanently?`,
+          detail: "This cannot be undone.",
+          buttons: ["Cancel", "Delete"],
+          defaultId: 0,
+          cancelId: 0,
+        });
+        if (response !== 1) return null;
+        await fsp.unlink(file);
+        return "removed";
+      }),
+    ]).popup({
+      window: win,
+      callback: () => setTimeout(() => chosen || resolve(null), 100),
+    });
+  });
 });

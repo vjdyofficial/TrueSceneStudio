@@ -52,6 +52,46 @@ const D = {
   halation: 0,
   texture: 0,
   grain: 0,
+  crop: null,
+  redEyes: [],
+  pix: 0,
+  drama: 0,
+  dramaClarity: 0.6,
+  dramaDesat: 0.3,
+  fog: 0,
+  fogHeight: 1.3,
+  fogPatch: 0.3,
+  dx: 0,
+  dxMode: 0,
+  mb: 0,
+  mbOn: false,
+  mbMode: 0,
+  mbAngle: 0,
+  mbSize: 0.5,
+  mbX: 0.5,
+  mbY: 0.5,
+  relight: 0,
+  relightX: 0.5,
+  relightY: 0.5,
+  relightSize: 0.4,
+  relightWarm: 0.5,
+  maskExp: 0,
+  maskCon: 0,
+  maskSat: 0,
+  maskTemp: 0,
+  maskShow: false,
+  gradMaskOn: false,
+  gradInvert: false,
+  gradShowMask: false,
+  gradShape: 0,
+  gradX1: 0.2,
+  gradY1: 0.5,
+  gradX2: 0.8,
+  gradY2: 0.5,
+  gradExp: 0,
+  gradCon: 0,
+  gradSat: 0,
+  gradTemp: 0,
   duo: 0,
   duoBal: 0,
   duoCon: 0,
@@ -91,6 +131,7 @@ const D = {
   dofNear: 0,
   dofFar: 1,
   lens: 0,
+  lensOn: false,
   lensMode: 1,
   lensSize: 0.15,
   lensTrans: 0.25,
@@ -99,6 +140,7 @@ const D = {
   lensBokeh: 0.3,
   lensX: 0.5,
   lensY: 0.5,
+  lensDepthPoints: [],
   lensShow: false,
   bloomOn: false,
   halOn: false,
@@ -115,6 +157,10 @@ const D = {
   scale: 1,
   curves: {
     master: [
+      [0, 0],
+      [1, 1],
+    ],
+    lum: [
       [0, 0],
       [1, 1],
     ],
@@ -265,7 +311,7 @@ precision highp float;in vec2 v;out vec4 o;
 float luma(vec3 c){return dot(c,vec3(.2126,.7152,.0722));}
 `;
 // Color pass: everything that goes into a .cube export
-const COLOR = `uniform sampler2D uImg,uCurve;
+const COLOR = `uniform sampler2D uImg,uCurve;uniform vec4 uCrop;
 uniform float uExp,uCon,uHi,uSh,uWh,uBl,uBri,uTemp,uTint,uVib,uSat,uBlend,uBal;
 uniform highp sampler3D uLut;uniform float uLutN,uLutAmt;
 uniform vec3 uHsl[8],uGS,uGM,uGH,uGG,uPkA[8];uniform vec4 uGL,uPk[8];
@@ -273,10 +319,10 @@ vec3 rgb2hsv(vec3 c){vec4 K=vec4(0.,-1./3.,2./3.,-1.);vec4 p=mix(vec4(c.bg,K.wz)
 vec4 q=mix(vec4(p.xyw,c.r),vec4(c.r,p.yzx),step(p.x,c.r));float d=q.x-min(q.w,q.y);
 return vec3(abs(q.z+(q.w-q.y)/(6.*d+1e-10)),d/(q.x+1e-10),q.x);}
 vec3 hsv2rgb(vec3 c){vec3 p=abs(fract(c.xxx+vec3(1.,2./3.,1./3.))*6.-3.);return c.z*mix(vec3(1.),clamp(p-1.,0.,1.),c.y);}
-vec4 C(float x){return texture(uCurve,vec2(x*.99609+.00195,.5));}
+vec4 C(float x,float row){return texture(uCurve,vec2(x*.99609+.00195,row));}
 const float HC[8]=float[8](0.,.0833,.1667,.3333,.5,.6667,.75,.8333); // red..magenta
 void main(){
- vec3 c=pow(texture(uImg,v).rgb,vec3(2.2));
+ vec3 c=pow(texture(uImg,uCrop.xy+v*(1.-uCrop.zw)).rgb,vec3(2.2));
  c*=vec3(1.+.25*uTemp+.05*uTint,1.-.15*uTint,1.-.25*uTemp+.05*uTint)*exp2(uExp);
  c=pow(max(c,0.),vec3(1./2.2));
  c=pow(max(c,0.),vec3(exp2(-uBri*.7)));
@@ -312,8 +358,9 @@ c *= exp2(tonalStops);
  float s=1.-smoothstep(0.,bw,Lg),hi=smoothstep(1.-bw,1.,Lg),m=max(0.,1.-s-hi);
  c+=uGS*s+uGM*m+uGH*hi+uGG+(uGL.x*s+uGL.y*m+uGL.z*hi+uGL.w)*.2;
  c=clamp(c,0.,1.);
- c=vec3(C(c.r).a,C(c.g).a,C(c.b).a);       // global curve
- c=vec3(C(c.r).r,C(c.g).g,C(c.b).b);       // R, G, B curves
+ c=vec3(C(c.r,.25).a,C(c.g,.25).a,C(c.b,.25).a); // global curve
+ float lum=luma(c);c=clamp(c+vec3(C(lum,.75).a-lum),0.,1.); // luminance curve
+ c=vec3(C(c.r,.25).r,C(c.g,.25).g,C(c.b,.25).b); // R, G, B curves
  c=mix(c,texture(uLut,c*((uLutN-1.)/uLutN)+.5/uLutN).rgb,uLutAmt); // loaded .cube
  o=vec4(c,1);}`;
 const BLUR = `uniform sampler2D uSrc;uniform vec2 uDir;
@@ -360,10 +407,15 @@ void main(){float a=amt(v);
   acc+=s*w;ws+=w;}
  o=vec4(mix(c,acc/ws,a),1);}`;
 // Final pass: perspective, sharpen and shader effects (not in .cube)
+let dxTex = null, dxAsp = 1; // double exposure image
+let brushTex = null, blankTex = null; // painted mask, and an empty 1x1 fallback
 const FX = `uniform sampler2D uSrc,uBlur,uBloomT,uHalT,uGlowT,uTexT,uDehT;uniform mat3 uH;uniform vec2 uRes;
-uniform float uSharp,uEdge,uStructure,uGlow,uTex,uGrain,uVig,uDehaze,uBloom,uHal,uHalGL,uHalDst,uHalShift,uCA,uCAFall,uCABal,uCAAna,uGrainSz,uVigSz,uVigFe,uDuo,uDuoBal,uDuoCon;uniform vec3 uDuoA,uDuoB;
+uniform float uSharp,uEdge,uStructure,uGlow,uTex,uGrain,uVig,uDehaze,uBloom,uHal,uHalGL,uHalDst,uHalShift,uCA,uCAFall,uCABal,uCAAna,uGrainSz,uVigSz,uVigFe,uDuo,uDuoBal,uDuoCon;uniform vec4 uRed[8];uniform sampler2D uDx;uniform float uPix,uDrama,uDramaCl,uDramaDe,uFog,uFogH,uFogPatch,uDxA,uDxMode,uDxAsp;uniform vec3 uDuoA,uDuoB;
 uniform vec3 uHalCol;uniform vec4 uSel[8],uSelA[8]; // sel: x,y,radius,active  adj: bright,contrast,sat,structure
+uniform sampler2D uBrush;uniform float uMbAmt,uMbMode,uMbAng,uMbSize,uRel,uRelSize,uRelWarm,uBrushOn,uMaskExp,uMaskCon,uMaskSat,uMaskTemp,uMaskShow,uGradOn,uGradInvert,uGradShow,uGradShape,uGradExp,uGradCon,uGradSat,uGradTemp;uniform vec2 uMbC,uRelC,uGradA,uGradB;
 float hash(vec2 p){return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453);}
+float vnoise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
+ return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+1.),f.x),f.y);}
 void main(){
  vec3 q=uH*vec3(v*2.-1.,1.);vec2 uv=q.xy/q.z*.5+.5;
  if(any(lessThan(uv,vec2(0)))||any(greaterThan(uv,vec2(1)))){o=vec4(0,0,0,1);return;}
@@ -384,11 +436,66 @@ void main(){
   float w=(1.-smoothstep(0.,uSel[i].z,distance(uv*asp,uSel[i].xy*asp)))*exp(-8.*dot(c-pc,c-pc));
   vec4 A=uSelA[i]*w;
   c=(c+A.x*.3-.5)*(1.+A.y)+.5;c=mix(vec3(luma(c)),c,1.+A.z);c+=(c-b)*A.w*1.5;}
+ if(uMbAmt>0.){ // motion blur: linear, radial, zoom, spin
+  vec2 ctr=(uv-uMbC)*asp,dir=normalize(ctr+vec2(1e-5,0.));
+  vec2 lin=vec2(cos(uMbAng*3.14159/180.),sin(uMbAng*3.14159/180.));
+  vec3 acc=c;float ws=1.;
+  for(int i=1;i<=8;i++){float t=float(i)/8.;vec2 sp=uv;
+   if(uMbMode<.5) sp=uv+lin*t*uMbAmt*(.2+uMbSize)*.12;
+   else if(uMbMode<1.5) sp=uv+dir*t*uMbAmt*(.2+uMbSize)*.12/asp;
+   else if(uMbMode<2.5) sp=uv+ctr*t*uMbAmt*(.3+uMbSize*1.5)/asp;
+   else {float a=t*uMbAmt*1.5;sp=uMbC+vec2(cos(a)*ctr.x-sin(a)*ctr.y,sin(a)*ctr.x+cos(a)*ctr.y)/asp;}
+   float w=1.-t*.75;acc+=texture(uSrc,sp).rgb*w;ws+=w;}
+  c=acc/ws;}
+ if(uRel!=0.){ // relight: a soft light around a movable center
+  vec2 d=(uv-uRelC)*asp;float dist=length(d);
+  float w=1.-smoothstep(uRelSize*.15,uRelSize,dist),core=exp(-dist*dist/max(uRelSize*uRelSize*.08,1e-4));
+  vec3 warm=mix(vec3(1.,.92,.8),vec3(1.,.78,.55),clamp(uRelWarm,0.,1.));
+  vec3 light=mix(vec3(.72,.84,1.),warm,clamp(uRelWarm*.5+.5,0.,1.))*(w*.45+core*.9);
+  c+=light*max(uRel,0.)*1.2;c*=1.-max(-uRel,0.)*w*.7;}
  c+=texture(uBloomT,uv).rgb*uBloom*2.;
  float hd=1.-smoothstep(uHalDst-.15,uHalDst+.15,luma(c));   // tones that receive halation
  c+=uHalCol*(luma(texture(uHalT,uv).rgb)*hd+uHalShift*.1)*uHal*3.*mix(.4+1.2*hash(uv*uRes+7.),1.,uHalGL);
  c=1.-(1.-c)*(1.-texture(uGlowT,uv).rgb*uGlow*.5);
+ for(int i=0;i<8;i++){if(uRed[i].z<=0.)continue;
+  float m=1.-smoothstep(uRed[i].z*.7,uRed[i].z,distance(uv*asp,uRed[i].xy*asp));
+  float other=(c.g+c.b)*.5,red=smoothstep(.02,.15,c.r-max(c.g,c.b)); // only reddish pixels
+  c=mix(c,vec3(other)*(1.-.6*uRed[i].w),m*red);}
+ if(uPix>0.){float s=1.+uPix*uRes.y*.05;c=texture(uSrc,(floor(uv*uRes/s)+.5)*s/uRes).rgb;} // block size follows photo height
+ if(uDxA>0.){vec2 d=uv-.5;float k=asp.x/uDxAsp;if(k>1.)d.y/=k;else d.x*=k; // cover the photo
+  vec3 e=texture(uDx,vec2(d.x+.5,.5-d.y)).rgb;
+  vec3 m=uDxMode<.5?1.-(1.-c)*(1.-e):uDxMode<1.5?max(c,e):uDxMode<2.5?min(c,e):min(c+e,1.);c=mix(c,m,uDxA);}
+ if(uDrama>0.){vec3 h=c+(texture(uSrc,uv).rgb-texture(uBlur,uv).rgb)*uDramaCl*2.;h=clamp(h,0.,1.);
+  h=mix(h,h*h*(3.-2.*h),.8);h=mix(h,vec3(luma(h)),uDramaDe);c=mix(c,h,uDrama);}
+ if(uFog>0.){float n=vnoise(uv*asp*4.)*.65+vnoise(uv*asp*11.)*.35;
+  float f=uFog*(1.-smoothstep(uFogH-.3,uFogH+.3,uv.y))*(1.-uFogPatch*n);c=mix(c,vec3(.82,.85,.88),f);}
  c=mix(c,mix(uDuoA,uDuoB,clamp((luma(c)-.5)*(1.+uDuoCon*2.)+.5+uDuoBal*.5,0.,1.)),uDuo);
+ float brush=texture(uBrush,uv).r,grad=0.;
+ if(uGradOn>.5){
+  vec2 asp=vec2(uRes.x/uRes.y,1.),p=(uv-uGradA)*asp,d=(uGradB-uGradA)*asp;
+  float dd=dot(d,d),t=0.;
+  if(dd>1e-6){
+   if(uGradShape<.5)t=dot(p,d)/dd;
+   else if(uGradShape<1.5)t=length(p)/sqrt(dd);
+   else if(uGradShape<2.5)t=max(abs(p.x)/max(abs(d.x),1e-4),abs(p.y)/max(abs(d.y),1e-4));
+   else t=abs(dot(p,d))/dd;
+   grad=1.-smoothstep(0.,1.,t);
+  }
+  if(uGradInvert>.5)grad=1.-grad;
+ }
+ if(uBrushOn>0.){ // Brush Mask adjustments remain independent
+  vec3 mc=c*exp2(uMaskExp*2.);
+  mc=(mc-.5)*(1.+uMaskCon)+.5;mc=mix(mc,vec3(luma(mc)),1.+uMaskSat);
+  mc*=vec3(1.+uMaskTemp*.25,1.,1.-uMaskTemp*.25);
+  c=mix(c,mc,brush);}
+ if(uGradOn>.5){ // Gradient Mask adjustments are independent of Brush Mask
+  vec3 mc=c*exp2(uGradExp*2.);
+  mc=(mc-.5)*(1.+uGradCon)+.5;
+  mc=mix(vec3(luma(mc)),mc,max(0.,1.+uGradSat));
+  mc*=vec3(1.+uGradTemp*.25,1.,1.-uGradTemp*.25);
+  c=mix(c,mc,grad);}
+ if(uMaskShow>.5) c=mix(c,vec3(.2,.6,1.),brush*.6);
+ if(uGradShow>.5) c=mix(c,vec3(.2,.8,.45),grad*.6);
  c*=max(0.,1.+uVig*smoothstep(uVigSz,uVigSz+uVigFe+1e-3,length(r)*1.414));
  c+=(hash(floor(uv*uRes/uGrainSz))-.5)*uGrain*.15;
  o=vec4(clamp(c,0.,1.),1);}`;
@@ -697,10 +804,14 @@ function updateCurve() {
     g = curve(c.g),
     b = curve(c.b),
     a = curve(c.master),
-    d = new Float32Array(1024);
-  for (let i = 0; i < 256; i++) d.set([r[i], g[i], b[i], a[i]], i * 4);
+    l = curve(c.lum),
+    d = new Float32Array(2048);
+  for (let i = 0; i < 256; i++) {
+    d.set([r[i], g[i], b[i], a[i]], i * 4);
+    d.set([l[i], l[i], l[i], l[i]], 1024 + i * 4);
+  }
   gl.bindTexture(gl.TEXTURE_2D, curveTex);
-  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, 256, 1, 0, gl.RGBA, gl.FLOAT, d);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, 256, 2, 0, gl.RGBA, gl.FLOAT, d);
 }
 
 const v4 = (arr, f) => ({
@@ -714,6 +825,7 @@ const hueRGB = (h) =>
     return 1 - Math.max(0, Math.min(k, 4 - k, 1));
   });
 function colorUniforms() {
+  // uCrop = left, bottom, and the cut-off width and height (all zero = whole image)
   const pk = P.picks || [];
   const hsl = [],
     G = {},
@@ -731,6 +843,7 @@ function colorUniforms() {
     G["uG" + r] = c.map((x) => (x - l) * s * 0.25);
   }
   return {
+    uCrop: [0, 0, 0, 0],
     uExp: P.exposure,
     uCon: P.contrast,
     uHi: P.highlights,
@@ -757,7 +870,7 @@ function colorUniforms() {
 }
 function perspective() {
   // output -> source mapping (position, tilt, rotate, skew, scale)
-  const a = cv.width / cv.height,
+  const a = imgW / imgH,
     r = (-(Number.isFinite(P.rotate) ? P.rotate : 0) * Math.PI) / 180,
     c = Math.cos(r),
     s = Math.sin(r),
@@ -776,7 +889,7 @@ function perspective() {
       );
     });
   return [
-    [1, 0, 0, 0, 1, 0, -tx, -ty, 1], // X / Y position
+    [1, 0, -tx, 0, 1, -ty, 0, 0, 1], // X / Y position (translation, not tilt)
     [1 / a, 0, 0, 0, 1, 0, 0, 0, 1],
     [1, 0, 0, 0, 1, 0, P.horizontal * 0.5, P.vertical * 0.5, 1],
     [c * k, -s * k, 0, s * k, c * k, 0, 0, 0, 1],
@@ -857,7 +970,7 @@ function render() {
     prog.color,
     T.full,
     { uImg: imgTex, uCurve: curveTex, uLut: { t3: lutTex } },
-    colorUniforms(),
+    { ...colorUniforms(), uCrop: cropCut },
   );
   let base = T.full;
   if (P.noise > 0) {
@@ -880,7 +993,7 @@ function render() {
         uTrans: P.lensTrans,
         uAng: (P.lensAngle * Math.PI) / 180,
         uRatio: P.lensRatio,
-        uDp: v4(P.depthPoints || [], (p) => [p.x, 1 - p.y, p.depth, 1]),
+        uDp: v4(P.lensDepthPoints || [], (p) => [p.x, 1 - p.y, p.depth, 1]),
       },
     );
     drawBands(
@@ -916,7 +1029,7 @@ function render() {
     );
     SRC = T.dof.t;
   }
-  if (P.sharpen < 0 || P.structure > 0 || (P.points || []).length) {
+  if (P.sharpen < 0 || P.structure > 0 || P.drama > 0 || (P.points || []).length) {
     // only when sharpen-blur or selective points read this copy
     draw(prog.blur, T.q1, { uSrc: SRC }, { uDir: [3 / T.q1.w, 0] });
     draw(prog.blur, T.q2, { uSrc: T.q1.t }, { uDir: [0, 3 / T.q1.h] });
@@ -942,7 +1055,7 @@ function render() {
       uHalT: halT,
       uGlowT: glowT,
       uTexT: texT,
-      uDehT: dehT,
+      uDehT: dehT, uDx: dxTex || imgTex, uBrush: brushTex || blankTex,
     },
     {
       uH: perspective(),
@@ -957,6 +1070,19 @@ function render() {
       uTex: P.texture,
       uGrain: P.grain,
       uDuo: P.duo, uDuoBal: P.duoBal, uDuoCon: P.duoCon,
+      uRed: v4(P.redEyes || [], (p) => [p.x, 1 - p.y, p.r, p.k]),
+      uPix: P.pix, uDrama: P.drama, uDramaCl: P.dramaClarity, uDramaDe: P.dramaDesat,
+      uFog: P.fog, uFogH: P.fogHeight, uFogPatch: P.fogPatch,
+      uDxA: dxTex ? P.dx : 0, uDxMode: P.dxMode, uDxAsp: dxAsp,
+      uMbAmt: P.mb * on("mb"), uMbMode: P.mbMode, uMbAng: P.mbAngle, uMbSize: P.mbSize,
+      uMbC: [P.mbX, 1 - P.mbY],
+      uRel: P.relight, uRelC: [P.relightX, 1 - P.relightY], uRelSize: P.relightSize, uRelWarm: P.relightWarm,
+      uBrushOn: brushTex ? 1 : 0, uMaskExp: P.maskExp, uMaskCon: P.maskCon, uMaskSat: P.maskSat,
+      uMaskTemp: P.maskTemp, uMaskShow: P.maskShow ? 1 : 0,
+      uGradOn: P.gradMaskOn ? 1 : 0, uGradInvert: P.gradInvert ? 1 : 0,
+      uGradShow: P.gradShowMask ? 1 : 0, uGradShape: P.gradShape,
+      uGradExp: P.gradExp, uGradCon: P.gradCon, uGradSat: P.gradSat, uGradTemp: P.gradTemp,
+      uGradA: [P.gradX1, 1 - P.gradY1], uGradB: [P.gradX2, 1 - P.gradY2],
       uDuoA: rgb(P.duoShadow), uDuoB: rgb(P.duoHigh),
       uVig: P.vignette,
       uDehaze: P.dehaze,
@@ -998,7 +1124,7 @@ function request() {
     try {
       postMessage({ type: "rendering" });
       render();
-      postMessage({ type: "rendered" });
+      postMessage({ type: "rendered", width: imgW, height: imgH });
     } catch (e) {
       dirty = false;
       postMessage({ type: "error", message: e?.message || String(e) });
@@ -1019,11 +1145,24 @@ function setMask({ width: w, height: h, data }) {
   hasMask = true;
   request();
 }
+function setBrush({ width: w, height: h, data }) {
+  // painted mask from the canvas alpha channel, flipped to WebGL row order
+  const f = new Uint8Array(w * h);
+  for (let y = 0; y < h; y++)
+    for (let x = 0; x < w; x++)
+      f[y * w + x] = data[((h - 1 - y) * w + x) * 4 + 3];
+  if (!brushTex) brushTex = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, brushTex);
+  gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, w, h, 0, gl.RED, gl.UNSIGNED_BYTE, f);
+  texParams(gl.LINEAR);
+  request();
+}
 function preview(size) {
   // small top-down copy of the original photo for the AI
-  const s = Math.min(1, size / Math.max(cv.width, cv.height)),
-    w = Math.max(1, Math.round(cv.width * s)),
-    h = Math.max(1, Math.round(cv.height * s));
+  const s = Math.min(1, size / Math.max(imgW, imgH)),
+    w = Math.max(1, Math.round(imgW * s)),
+    h = Math.max(1, Math.round(imgH * s));
   const t = target(w, h);
   draw(prog.blur, t, { uSrc: imgTex }, { uDir: [0, 0] });
   let px;
@@ -1069,7 +1208,7 @@ function setLut(n, data) {
   lutN = n;
 }
 function buildTargets() {
-  // intermediate buffers at working scale S; the canvas stays at full size
+  // Keep the display canvas and intermediate buffers at the working scale.
   const W = Math.max(1, Math.round(imgW * S)),
     H = Math.max(1, Math.round(imgH * S));
   Object.values(T).forEach(free);
@@ -1096,10 +1235,34 @@ function buildTargets() {
 function setScale(k) {
   if (!img || k === S) return;
   S = k;
+  const w = Math.max(1, Math.round(imgW * S)),
+    h = Math.max(1, Math.round(imgH * S));
+  if (cv.width !== w) cv.width = w;
+  if (cv.height !== h) cv.height = h;
+  freeProofRT();
   buildTargets();
   request();
 }
+// crop = [x, y, w, h] from the top left; everything after the first pass sees the cropped photo
+let srcW = 1, srcH = 1, cropCut = [0, 0, 0, 0];
+function applyCrop() {
+  const [x, y, w, h] = P.crop || [0, 0, 1, 1];
+  cropCut = [x, 1 - y - h, 1 - w, 1 - h];
+  const W = Math.max(1, Math.round(srcW * w)), H = Math.max(1, Math.round(srcH * h));
+  if (!img || (W === imgW && H === imgH)) return;
+  imgW = W;
+  imgH = H;
+  cv.width = Math.max(1, Math.round(imgW * S));
+  cv.height = Math.max(1, Math.round(imgH * S));
+  hasMask = false; // the subject mask belongs to the old framing
+  freeProofRT();
+  buildTargets();
+  postMessage({ type: "dimensions", width: imgW, height: imgH });
+}
 function resize(w, h) {
+  srcW = w;
+  srcH = h;
+  cropCut = [0, 0, 0, 0];
   // canvas + render targets for a new photo
   imgW = w;
   imgH = h;
@@ -1110,13 +1273,20 @@ function resize(w, h) {
   img = true;
   freeProofRT();
   buildTargets();
+  applyCrop();
+  postMessage({ type: "dimensions", width: imgW, height: imgH });
   request();
+}
+let holding = false; // true while a slider, wheel or curve is held down
+function settle() {
+  clearTimeout(idleT);
+  if (!holding) idleT = setTimeout(() => setScale(1), heavy() ? 900 : 250);
 }
 function editing() {
   // a control moved: draw at working scale now, go back to full quality after 250 ms of rest
   setScale(imgW ? Math.min(1, (heavy() ? Math.min(1000, PREVIEW_MAX) : PREVIEW_MAX) / Math.max(imgW, imgH)) : 1);
   clearTimeout(idleT);
-  idleT = setTimeout(() => setScale(1), heavy() ? 900 : 250);
+  settle();
   request();
 }
 function setRaw({ width: w, height: h, channels: ch, max, data }) {
@@ -1264,6 +1434,10 @@ const handle = async ({ data: m }) => {
       gl.bindTexture(gl.TEXTURE_2D, curveTex);
       texParams(gl.LINEAR);
       updateCurve();
+      blankTex = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, blankTex);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, 1, 1, 0, gl.RED, gl.UNSIGNED_BYTE, new Uint8Array([0]));
+      texParams(gl.LINEAR);
       lutTex = gl.createTexture();
       setLut(
         2,
@@ -1276,6 +1450,10 @@ const handle = async ({ data: m }) => {
     else if (m.type === "imageRaw") setRaw(m);
     else if (m.type === "preview") preview(m.size || 512);
     else if (m.type === "depthMap") depthMap();
+    else if (m.type === "hold") {
+      holding = m.on;
+      if (!holding && S < 1) settle();
+    }
     else if (m.type === "settings") { PREVIEW_MAX = m.previewMax; HEAVY_MS = m.interval; }
     else if (m.type === "softProof") {
       // preview-only: changing this never touches P (export parameters)
@@ -1291,11 +1469,24 @@ const handle = async ({ data: m }) => {
         request();
       }
     } else if (m.type === "mask") setMask(m);
+    else if (m.type === "brushMask") setBrush(m);
     else if (m.type === "reset") {
       for (const k in P) delete P[k];
       Object.assign(P, structuredClone(D));
       updateCurve();
       lutOn = false;
+      request();
+    } else if (m.type === "dx") {
+      gl.deleteTexture(dxTex);
+      dxTex = null;
+      if (m.bitmap) {
+        dxTex = gl.createTexture();
+        gl.bindTexture(gl.TEXTURE_2D, dxTex);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, m.bitmap);
+        texParams(gl.LINEAR);
+        dxAsp = m.bitmap.width / m.bitmap.height;
+        m.bitmap.close();
+      }
       request();
     } else if (m.type === "lut") {
       setLut(m.size, m.data);
@@ -1322,8 +1513,8 @@ const handle = async ({ data: m }) => {
           type: "snapshot",
           id: m.id,
           bitmap,
-          fullW: cv.width,
-          fullH: cv.height,
+          fullW: imgW,
+          fullH: imgH,
         },
         [bitmap],
       );
@@ -1333,6 +1524,7 @@ const handle = async ({ data: m }) => {
         P.curves = { ...D.curves, ...m.params.curves };
         updateCurve();
       }
+      if (img) applyCrop();
       editing();
     } else if (m.type === "pick") {
       // read the original pixel under (x, y), 0..1 from top-left
@@ -1346,8 +1538,8 @@ const handle = async ({ data: m }) => {
         imgTex,
         0,
       );
-      const px = Math.floor(m.x * cv.width),
-        py = Math.floor((1 - m.y) * cv.height);
+      const px = Math.floor(m.x * imgW),
+        py = Math.floor((1 - m.y) * imgH);
       if (imgFloat) {
         const f = new Float32Array(4);
         gl.readPixels(px, py, 1, 1, gl.RGBA, gl.FLOAT, f);
@@ -1378,6 +1570,7 @@ const handle = async ({ data: m }) => {
       }
     }
     else if (m.type === "exportImage") {
+      setScale(1);
       render();
       let blob;
       if (proofOn) {

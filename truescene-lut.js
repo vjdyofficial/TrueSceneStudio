@@ -3,12 +3,14 @@ const KEY = 'truescene.lut';
 const PREVIEW = 320;
 
 export function start({ dialog, show }) {
-  const P = { format: 'cube', size: 33, level: 8, grid: true, gridN: 8 };
+  const P = { format: 'cube', size: 33, level: 8, grid: true, gridN: 8, title: 'file', custom: '' };
   try { Object.assign(P, JSON.parse(localStorage.getItem(KEY))); } catch {}
   const d = dialog('LUT Export');
   d.classList.add('ts-lut');
   const pick = (k, label, list) => `<label data-row="${k}">${label}<select data-k="${k}">${list.map(([v, t]) => `<option value="${v}">${t}</option>`).join('')}</select></label>`;
   d.insertAdjacentHTML('beforeend', `
+    ${pick('title', 'Title', [['file', 'Photo file name'], ['path', 'Full path of the photo'], ['custom', 'Custom title']])}
+    <label data-row="custom">Custom title<input type="text" data-k="custom" maxlength="120"></label>
     ${pick('format', 'Format', [['cube', '.cube file'], ['hald', 'Hald CLUT (PNG)']])}
     ${pick('size', 'CUBE size', [[17, '17'], [33, '33'], [65, '65']])}
     ${pick('level', 'Hald level', [[8, '8 (512 × 512)'], [12, '12 (1728 × 1728)'], [16, '16 (4096 × 4096)']])}
@@ -153,11 +155,22 @@ export function start({ dialog, show }) {
     return new Uint8Array(await (await canvas.convertToBlob({ type: 'image/png' })).arrayBuffer());
   }
 
+  const lutTitle = () => {
+    const f = window.lastFile;
+    let full = f?.path;
+    try { full ||= window.require('electron').webUtils.getPathForFile(f); } catch {}
+    const text = P.title === 'custom' ? P.custom.trim() : P.title === 'path' ? full : '';
+    return (text || base).replace(/["\r\n]/g, ' ');
+  };
+  const setTitle = cube => `TITLE "${lutTitle()}"\n${cube.replace(/^TITLE .*\r?\n/m, '')}`;
+
   window.saveCube = async cube => {
     try {
       const png = P.format === 'hald';
-      const data = png ? await hald(cube, +P.level) : cube;
-      const name = png ? `${base}_hald${P.level}.png` : `${base}.cube`;
+      const data = png ? await hald(cube, +P.level) : setTitle(cube);
+      // a custom title also names the file
+      const stem = P.title === 'custom' && P.custom.trim() ? P.custom.trim().replace(/[\\/:*?"<>|]/g, '_') : base;
+      const name = png ? `${stem}_hald${P.level}.png` : `${stem}.cube`;
       let saved;
       const ipc = window.require?.('electron').ipcRenderer;
       try {

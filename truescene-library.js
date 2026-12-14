@@ -2,9 +2,9 @@
 const req = globalThis.require, fs = req('fs'), fsp = fs.promises, path = req('path'), os = req('os');
 const appData = process.env.APPDATA
   || (process.platform === 'darwin' ? path.join(os.homedir(), 'Library', 'Application Support') : path.join(os.homedir(), '.config'));
-export const ROOT = path.join(appData, 'TrueScene Studio'), EDITS = path.join(ROOT, 'edits'), LUTS = path.join(ROOT, 'luts');
+export const ROOT = path.join(appData, 'TrueScene Studio'), EDITS = path.join(ROOT, 'edits'), LUTS = path.join(ROOT, 'luts'), BRUSH_MASKS = path.join(ROOT, 'brush-masks');
 export const DEFAULT_EXPORT = path.join(os.homedir(), 'Documents', 'VJDY Official', 'Truescene', 'Exported');
-for (const d of [EDITS, LUTS]) fs.mkdirSync(d, { recursive: true });
+for (const d of [EDITS, LUTS, BRUSH_MASKS]) fs.mkdirSync(d, { recursive: true });
 
 // Edits: <appData>/TrueScene Studio/edits/<image name>.json — current params + up to 30 earlier versions
 const editPath = name => path.join(EDITS, `${name}.json`);
@@ -18,6 +18,32 @@ export async function saveEdits(name, params) {
 }
 export async function rollback(name, steps = 1) { // params from `steps` saves ago, or null
   return (await loadEdits(name))?.history?.[steps - 1]?.params || null;
+}
+
+// Brush masks: BMSK, uint32 width/height, then one alpha byte per pixel.
+const brushMaskPath = name => path.join(BRUSH_MASKS, `${path.basename(String(name), path.extname(String(name)))}.bmsk`);
+export async function loadBrushMask(name) {
+  try {
+    const data = await fsp.readFile(brushMaskPath(name));
+    if (data.length < 12 || data.toString('ascii', 0, 4) !== 'BMSK') throw new Error('Invalid brush mask header');
+    const width = data.readUInt32LE(4), height = data.readUInt32LE(8);
+    if (!width || !height || width > 4096 || height > 4096 || data.length !== 12 + width * height)
+      throw new Error('Invalid brush mask dimensions');
+    return { width, height, alpha: new Uint8ClampedArray(data.buffer, data.byteOffset + 12, width * height).slice() };
+  } catch (err) {
+    if (err.code === 'ENOENT') return null;
+    throw err;
+  }
+}
+export async function saveBrushMask(name, width, height, alpha) {
+  if (!Number.isInteger(width) || !Number.isInteger(height) || width < 1 || height < 1
+      || width > 4096 || height > 4096 || alpha.length !== width * height)
+    throw new Error('Invalid brush mask dimensions or data');
+  const data = Buffer.allocUnsafe(12 + alpha.length);
+  data.write('BMSK', 0, 'ascii');
+  data.writeUInt32LE(width, 4); data.writeUInt32LE(height, 8);
+  Buffer.from(alpha.buffer, alpha.byteOffset, alpha.byteLength).copy(data, 12);
+  await fsp.writeFile(brushMaskPath(name), data);
 }
 
 // LUT library: imported .cube files are copied to <appData>/TrueScene Studio/luts/

@@ -1,0 +1,161 @@
+// Crop and Red Eye tools
+export function start({ state, send, loaders, viewEl }) {
+  const icon = (name, title, fn) => {
+    const b = document.createElement('button'); b.type = 'button'; b.title = title;
+    b.dataset.tool = name === 'crop' ? 'crop' : 'redEye';
+    b.innerHTML = `<img src="icons/monosource/${name}.svg" class="tint" alt="${title}">`;
+    b.onclick = fn; document.getElementById('tools').append(b); return b;
+  };
+  // where a pointer is on the photo, 0..1 from the top left
+  const at = e => {
+    const r = viewEl.getBoundingClientRect();
+    return [Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), Math.min(1, Math.max(0, (e.clientY - r.top) / r.height))];
+  };
+
+  // ---- crop ----
+  let ui = null, cancelCrop = null;
+  const crop = () => {
+    if (ui) { window.toggleTool?.('crop'); return; }
+    if (window.toggleTool?.('crop') !== 'crop') return;
+    const before = state.crop || null;
+    send({ crop: null }); // show the whole photo while choosing
+    let box = before ? [...before] : [0, 0, 1, 1], drag = null, frame;
+    const layer = document.createElement('div'), mark = document.createElement('div'), bar = document.createElement('div');
+    layer.style.cssText = 'position:fixed;z-index:50;cursor:crosshair;overflow:visible;touch-action:none';
+    mark.style.cssText = 'position:absolute;box-sizing:border-box;border:2px solid #fff;box-shadow:0 0 0 9999px #0008;cursor:move;touch-action:none';
+    for (const pos of ['nw','n','ne','e','se','s','sw','w']) {
+      const handle = document.createElement('i'); handle.dataset.handle = pos;
+      const x = pos.includes('w') ? '0' : pos.includes('e') ? '100%' : '50%';
+      const y = pos.includes('n') ? '0' : pos.includes('s') ? '100%' : '50%';
+      const cursor = pos.length === 2 ? (pos === 'nw' || pos === 'se' ? 'nwse-resize' : 'nesw-resize')
+        : pos === 'n' || pos === 's' ? 'ns-resize' : 'ew-resize';
+      handle.style.cssText = `position:absolute;left:${x};top:${y};width:10px;height:10px;transform:translate(-50%,-50%);border:1px solid #222;background:#fff;border-radius:50%;cursor:${cursor};z-index:1`;
+      mark.append(handle);
+    }
+    bar.style.cssText = 'position:fixed;z-index:51;top:12px;left:50%;transform:translateX(-50%);display:flex;gap:6px;padding:6px;border-radius:8px;background:#222e;color:#fff';
+    bar.innerHTML = '<select><option value="0">Free</option><option value="1">1:1</option><option value="1.3333">4:3</option><option value="1.5">3:2</option><option value="1.7778">16:9</option></select>' + 
+    '<button type="button" class="icon_button"><img src="icons/monosource/check.svg" class="tint" title="Apply"></button>' + 
+    '<button type="button" class="icon_button"><img src="icons/monosource/fullscreen.svg" class="tint" title="Fit to photo"></button> ' + 
+    '<button type="button" class="icon_button"><img src="icons/monosource/close.svg" class="tint" title="Cancel"></button>';
+    layer.append(mark); document.body.append(layer, bar);
+    const [aspect, apply, full, cancel] = bar.children;
+    const follow = () => {
+      const r = viewEl.getBoundingClientRect();
+      Object.assign(layer.style, { left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${r.height}px` });
+      Object.assign(mark.style, { left: `${box[0] * 100}%`, top: `${box[1] * 100}%`, width: `${box[2] * 100}%`, height: `${box[3] * 100}%` });
+      frame = requestAnimationFrame(follow);
+    };
+    const close = value => {
+      cancelAnimationFrame(frame); layer.remove(); bar.remove(); ui = null; cancelCrop = null;
+      removeEventListener('keydown', key);
+      send({ crop: value });
+      if (window.activeTool?.() === 'crop') window.toggleTool('crop');
+    };
+    cancelCrop = () => close(before);
+    const key = e => { if (e.key === 'Escape') close(before); if (e.key === 'Enter') apply.click(); };
+    const resizeBox = (initial, handle, p) => {
+      let [x, y, w, h] = initial, right = x + w, bottom = y + h;
+      if (handle.includes('w')) { x = Math.min(right - .02, p[0]); w = right - x; }
+      if (handle.includes('e')) w = Math.max(.02, p[0] - x);
+      if (handle.includes('n')) { y = Math.min(bottom - .02, p[1]); h = bottom - y; }
+      if (handle.includes('s')) h = Math.max(.02, p[1] - y);
+      return [Math.max(0, x), Math.max(0, y), Math.min(w, 1 - x), Math.min(h, 1 - y)];
+    };
+    layer.onpointerdown = e => {
+      if (e.button !== 0) return;
+      const p = at(e), handle = e.target.dataset.handle;
+      if (handle) drag = { type: 'resize', handle, from: p, box: [...box] };
+      else if (e.target === mark && box[2] < .999 && box[3] < .999)
+        drag = { type: 'move', from: p, box: [...box] };
+      else drag = { type: 'select', from: p, box: [...box] };
+      layer.setPointerCapture(e.pointerId); e.preventDefault();
+    };
+    layer.onpointerup = () => drag = null;
+    layer.onpointermove = e => {
+      if (!drag) return;
+      const p = at(e), r = viewEl.getBoundingClientRect(), ratio = +aspect.value;
+      if (drag.type === 'select') {
+        let w = Math.abs(p[0] - drag.from[0]), h = Math.abs(p[1] - drag.from[1]);
+        if (ratio) {
+          const roomW = p[0] < drag.from[0] ? drag.from[0] : 1 - drag.from[0];
+          const roomH = p[1] < drag.from[1] ? drag.from[1] : 1 - drag.from[1];
+          h = w * r.width / ratio / r.height;
+          if (h > roomH) { w *= roomH / h; h = roomH; }
+          w = Math.min(w, roomW);
+        }
+        box = [p[0] < drag.from[0] ? drag.from[0] - w : drag.from[0],
+          p[1] < drag.from[1] ? drag.from[1] - h : drag.from[1], w, h];
+      } else if (drag.type === 'move') {
+        const x = Math.min(1 - drag.box[2], Math.max(0, drag.box[0] + p[0] - drag.from[0]));
+        const y = Math.min(1 - drag.box[3], Math.max(0, drag.box[1] + p[1] - drag.from[1]));
+        box = [x, y, drag.box[2], drag.box[3]];
+      } else {
+        box = resizeBox(drag.box, drag.handle, p);
+      }
+    };
+    apply.onclick = () => close(box[2] > .02 && box[3] > .02 && (box[2] < 1 || box[3] < 1) ? box : null);
+    full.onclick = () => close(null);
+    cancel.onclick = () => close(before);
+    addEventListener('keydown', key);
+    ui = { layer, bar };
+    follow();
+  };
+
+  // ---- red eye ----
+  let eyes = [], enabled = false, redEyeButton = null;
+  const panel = document.createElement('details');
+  panel.innerHTML = '<summary><img src="icons/monosource/red_eye.svg" class="tint details_icon"><span>Red Eye</span></summary><div></div>';
+  document.getElementById('panels').append(panel);
+  const list = panel.lastChild;
+  const sync = () => { send({ redEyes: eyes.map(p => ({ ...p })) }); window.dispatchEvent(new Event('truescene:points')); };
+  const render = () => {
+    list.innerHTML = eyes.length ? '' : '<p style="opacity:.6;margin:6px 0">Click the eye button, then click on a red pupil.</p>';
+    eyes.forEach((p, i) => {
+      const item = document.createElement('div');
+      for (const [key, label, min, max] of [['x', 'Position X', 0, 1], ['y', 'Position Y', 0, 1], ['r', 'Size', .003, .1], ['k', 'Darken', 0, 1]]) {
+        const row = document.createElement('label'); row.className = 'row';
+        row.innerHTML = `<span>${label}</span><input type="range" min="${min}" max="${max}" step="0.001" value="${p[key]}">`;
+        row.lastChild.oninput = e => { p[key] = +e.target.value; sync(); };
+        item.append(row);
+      }
+      const remove = document.createElement('button'); remove.type = 'button'; remove.textContent = `Remove eye ${i + 1}`;
+      remove.onclick = () => { eyes.splice(i, 1); render(); sync(); };
+      item.append(remove); list.append(item);
+    });
+  };
+  const redEye = () => {
+    enabled = window.toggleTool ? window.toggleTool('redEye') === 'redEye' : !enabled;
+    syncRedEye();
+  };
+  const syncRedEye = () => {
+    redEyeButton?.classList.toggle('on', enabled);
+    if (redEyeButton) redEyeButton.title = enabled ? 'Red eye (on)' : 'Red eye';
+    if (enabled) panel.open = true;
+    const state = panel.querySelector('summary');
+    if (state) state.querySelector("span").textContent = enabled ? 'Red eye (on selection)' : 'Red eye';
+    viewEl.style.cursor = enabled ? 'crosshair' : '';
+    window.dispatchEvent(new Event('truescene:points'));
+  };
+  window.addEventListener('truescene:tool', ({ detail }) => {
+    if (detail.tool !== 'redEye' && enabled) { enabled = false; syncRedEye(); }
+    if (detail.tool !== 'crop' && ui) cancelCrop?.();
+  });
+  document.getElementById('viewport').addEventListener('click', e => {
+    if (!enabled) return;
+    e.stopPropagation();
+    if (eyes.length >= 8) return window.alert('Up to 8 red-eye spots per photo.');
+    const [x, y] = at(e);
+    eyes.push({ x, y, r: .015, k: .5 }); render(); sync();
+  }, true);
+  loaders.push({ load: p => { eyes = (p.redEyes || []).map(e => ({ ...e })); render(); window.dispatchEvent(new Event('truescene:points')); } });
+  window.redEyeRings = () => (enabled || panel.open) ? eyes : [];
+  window.redEyePoints = () => (enabled || panel.open) ? eyes : [];
+  window.syncRedEyes = sync;
+  panel.addEventListener('toggle', () => window.dispatchEvent(new Event('truescene:points')));
+  panel.dataset.tool = 'redEye';
+  render();
+
+  icon('crop', 'Crop', crop);
+  redEyeButton = icon('red_eye', 'Red eye', redEye);
+  Object.assign(window.app, { crop, redEye });
+}
