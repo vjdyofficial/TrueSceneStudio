@@ -407,6 +407,12 @@ h4 {
   visibility: hidden !important;
 }
 
+#stage[data-cropping="true"] > #scopes,
+#stage[data-cropping="true"] > #ciemonitor,
+#stage[data-cropping="true"] > #info {
+  display: none !important;
+}
+
 #viewport > #before {
   position: absolute;
   left: 50%;
@@ -1381,6 +1387,28 @@ label {
   margin: 4px 0 8px;
 }
 
+.brush-cursor {
+  position: fixed;
+  z-index: 9998;
+  box-sizing: border-box;
+  border: 1px solid #fff;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px #000;
+  pointer-events: none;
+  transform: translate(-50%, -50%);
+}
+
+.brush-cursor-core {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  box-sizing: border-box;
+  border: 1px dashed #fff;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px #000;
+  transform: translate(-50%, -50%);
+}
+
 .lut-manager {
   margin-top: 12px;
   padding-top: 8px;
@@ -1409,4 +1437,19 @@ label {
 [disabled] {
   opacity: 0.5;
   cursor: not-allowed;
+}
+
+.cropbar {
+  position:fixed;
+  z-index:51;
+  top:12px;
+  left:50%;
+  transform:translateX(-50%);
+  display:flex;
+  gap:6px;
+  padding:6px;
+  border-radius:8px;
+  background:var(--bg);
+  color: var(--text);
+  box-shadow: 0px 3px 6px #00000080;
 }

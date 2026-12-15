@@ -1041,10 +1041,17 @@ viewEl.addEventListener('transitioncancel', finishComparisonTransition);
 
 const zoomRange = document.getElementById('zoomRange');
 const zoomValue = document.getElementById('zoomValue');
+const zoomControls = [
+  zoomRange,
+  document.getElementById('zoomIn'),
+  document.getElementById('zoomOut'),
+  document.getElementById('zoomFit')
+];
 
 let zoom = 1;
 let panX = 0;
 let panY = 0;
+let zoomBeforeCrop = null;
 
 let dragging = false;
 let panMoved = false;
@@ -1140,6 +1147,25 @@ function resetZoom() {
   updateZoom();
 }
 
+window.addEventListener('truescene:tool', ({ detail }) => {
+  if (detail.tool === 'crop') {
+    if (!zoomBeforeCrop) zoomBeforeCrop = {
+      zoom, panX, panY, zoomControlsDisabled: zoomControls.map(control => control.disabled)
+    };
+    zoomControls.forEach(control => { control.disabled = true; });
+    resetZoom();
+  } else if (zoomBeforeCrop) {
+    const previous = zoomBeforeCrop;
+    ({ zoom, panX, panY } = previous);
+    zoomBeforeCrop = null;
+    zoomControls.forEach((control, index) => {
+      control.disabled = previous.zoomControlsDisabled[index];
+    });
+    clampPan();
+    updateZoom();
+  }
+});
+
 // Slider
 zoomRange.addEventListener('input', () => {
   setZoom(Number(zoomRange.value) / 100);
@@ -1196,6 +1222,7 @@ viewport.addEventListener('click', e => { if (dotMoved) { e.stopPropagation(); d
 
 viewport.addEventListener('wheel', e => {
   e.preventDefault();
+  if (viewport.dataset.cropping === 'true') return;
 
   const factor = e.deltaY < 0 ? 1.1 : 1 / 1.1;
   setZoom(zoom * factor);

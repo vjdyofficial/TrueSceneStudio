@@ -1,10 +1,12 @@
 import { loadBrushMask, saveBrushMask } from './truescene-library.js';
+import { createBrushCursor } from './truescene-brush-cursor.js';
 
 let activeMaskPainter = null;
 
 export function start({ panels, viewEl, worker, maskType = 'depth' }) {
   const mask = document.createElement('canvas');
   const context = mask.getContext('2d', { willReadFrequently: true });
+  const cursor = createBrushCursor(viewEl);
   const controls = [];
   let base = null;
   let maskName = null;
@@ -17,6 +19,7 @@ export function start({ panels, viewEl, worker, maskType = 'depth' }) {
   let uploadQueued = false;
   let uploadFrame = 0;
   let lastPoint = null;
+  let lastPointer = null;
   let previousCursor = '';
   const painter = { setMode: (next, restoreCursor) => setMode(next, restoreCursor) };
 
@@ -69,6 +72,16 @@ export function start({ panels, viewEl, worker, maskType = 'depth' }) {
         button.classList.toggle('on', button.dataset.mode === mode);
       });
     }
+    if (lastPointer) updateCursor(lastPointer);
+  }
+
+  function updateCursor(event) {
+    lastPointer = event;
+    if (!mode || !base || document.body.dataset.fileOpen !== 'true') {
+      cursor.hide();
+      return;
+    }
+    cursor.show(event, size, softness);
   }
 
   function setMode(next, restoreCursor = true) {
@@ -82,6 +95,7 @@ export function start({ panels, viewEl, worker, maskType = 'depth' }) {
     if (mode) viewEl.style.cursor = 'crosshair';
     else if (restoreCursor) viewEl.style.cursor = previousCursor;
     syncControls();
+    if (!mode) cursor.hide();
   }
 
   function readMask() {
@@ -261,6 +275,7 @@ export function start({ panels, viewEl, worker, maskType = 'depth' }) {
 
   window.addEventListener('pointerdown', event => {
     if (!mode || !base || event.button !== 0 || !viewEl.contains(event.target)) return;
+    updateCursor(event);
     event.preventDefault();
     event.stopPropagation();
     painting = true;
@@ -269,13 +284,14 @@ export function start({ panels, viewEl, worker, maskType = 'depth' }) {
     paint(event);
   }, true);
   window.addEventListener('pointermove', event => {
+    if (mode) updateCursor(event);
     if (!painting) return;
     event.stopPropagation();
     paint(event);
   }, true);
   window.addEventListener('pointerup', () => finishPainting(), true);
   window.addEventListener('pointercancel', () => finishPainting(), true);
-  window.addEventListener('blur', () => finishPainting(), true);
+  window.addEventListener('blur', () => { finishPainting(); cursor.hide(); }, true);
   window.addEventListener('click', event => {
     if (!mode || !viewEl.contains(event.target)) return;
     event.preventDefault();
@@ -293,6 +309,7 @@ export function start({ panels, viewEl, worker, maskType = 'depth' }) {
       mask.width = mask.height = 0;
       previousCursor = '';
       setMode(null);
+      cursor.hide();
     } else loadSavedMask();
   });
   syncControls();

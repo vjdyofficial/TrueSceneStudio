@@ -20,8 +20,10 @@ export function start({ state, send, loaders, viewEl }) {
     const before = state.crop || null;
     send({ crop: null }); // show the whole photo while choosing
     document.getElementById('viewport').dataset.cropping = 'true';
+    document.getElementById('stage').dataset.cropping = 'true';
     let box = before ? [...before] : [0, 0, 1, 1], drag = null, frame;
-    const layer = document.createElement('div'), mark = document.createElement('div'), bar = document.createElement('div');
+    const blocker = document.createElement('div'), layer = document.createElement('div'), mark = document.createElement('div'), bar = document.createElement('div');
+    blocker.style.cssText = 'position:fixed;z-index:49;touch-action:none';
     layer.style.cssText = 'position:fixed;z-index:50;cursor:crosshair;overflow:visible;touch-action:none';
     mark.style.cssText = 'position:absolute;box-sizing:border-box;border:2px solid #fff;box-shadow:0 0 0 9999px #0008;cursor:move;touch-action:none';
     for (const pos of ['nw','n','ne','e','se','s','sw','w']) {
@@ -33,22 +35,26 @@ export function start({ state, send, loaders, viewEl }) {
       handle.style.cssText = `position:absolute;left:${x};top:${y};width:10px;height:10px;transform:translate(-50%,-50%);border:1px solid #222;background:#fff;border-radius:50%;cursor:${cursor};z-index:1`;
       mark.append(handle);
     }
-    bar.style.cssText = 'position:fixed;z-index:51;top:12px;left:50%;transform:translateX(-50%);display:flex;gap:6px;padding:6px;border-radius:8px;background:#222e;color:#fff';
+    bar.className = 'cropbar';
     bar.innerHTML = '<select><option value="0">Free</option><option value="1">1:1</option><option value="1.3333">4:3</option><option value="1.5">3:2</option><option value="1.7778">16:9</option></select>' + 
     '<button type="button" class="icon_button"><img src="icons/monosource/check.svg" class="tint" title="Apply"></button>' + 
     '<button type="button" class="icon_button"><img src="icons/monosource/fullscreen.svg" class="tint" title="Fit to photo"></button> ' + 
     '<button type="button" class="icon_button"><img src="icons/monosource/close.svg" class="tint" title="Cancel"></button>';
-    layer.append(mark); document.body.append(layer, bar);
+    layer.append(mark); document.body.append(blocker, layer, bar);
     const [aspect, apply, full, cancel] = bar.children;
     const follow = () => {
+      const viewportRect = document.getElementById('viewport').getBoundingClientRect();
+      Object.assign(blocker.style, { left: `${viewportRect.left}px`, top: `${viewportRect.top}px`,
+        width: `${viewportRect.width}px`, height: `${viewportRect.height}px` });
       const r = viewEl.getBoundingClientRect();
       Object.assign(layer.style, { left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${r.height}px` });
       Object.assign(mark.style, { left: `${box[0] * 100}%`, top: `${box[1] * 100}%`, width: `${box[2] * 100}%`, height: `${box[3] * 100}%` });
       frame = requestAnimationFrame(follow);
     };
     const close = value => {
-      cancelAnimationFrame(frame); layer.remove(); bar.remove(); ui = null; cancelCrop = null;
+      cancelAnimationFrame(frame); blocker.remove(); layer.remove(); bar.remove(); ui = null; cancelCrop = null;
       delete document.getElementById('viewport').dataset.cropping;
+      delete document.getElementById('stage').dataset.cropping;
       removeEventListener('keydown', key);
       send({ crop: value });
       if (window.activeTool?.() === 'crop') window.toggleTool('crop');

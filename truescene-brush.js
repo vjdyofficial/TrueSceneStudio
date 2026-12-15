@@ -1,4 +1,5 @@
 import { loadBrushMask, saveBrushMask } from './truescene-library.js';
+import { createBrushCursor } from './truescene-brush-cursor.js';
 
 // Brush mask: paint a mask on the photo, then adjust only the painted area.
 export function start({ send, box, viewEl, worker, loaders }) {
@@ -20,6 +21,8 @@ export function start({ send, box, viewEl, worker, loaders }) {
   const show = panel.querySelector("#brushShow");
   const clear = panel.querySelector("#brushClear");
   const adjust = panel.querySelector("#brushAdjust");
+  const cursor = createBrushCursor(viewEl);
+  let lastPointer = null;
 
   const fields = {};
 
@@ -65,6 +68,16 @@ export function start({ send, box, viewEl, worker, loaders }) {
     saveQueue = Promise.resolve();
 
   const ctx = () => mask.getContext("2d", { willReadFrequently: true });
+  const updateCursor = event => {
+    lastPointer = event;
+    if (!mode || document.body.dataset.fileOpen !== 'true') {
+      cursor.hide();
+      return;
+    }
+    cursor.show(event, +size.value, +soft.value);
+  };
+  size.oninput = () => lastPointer && updateCursor(lastPointer);
+  soft.oninput = () => lastPointer && updateCursor(lastPointer);
 
   const resize = () => {
     const w = Number(viewEl.dataset.fullWidth) || viewEl.width || 1024,
@@ -158,6 +171,7 @@ export function start({ send, box, viewEl, worker, loaders }) {
     "pointerdown",
     (e) => {
       if (!mode || e.button !== 0 || !viewEl.contains(e.target)) return;
+      updateCursor(e);
       e.stopPropagation();
       e.preventDefault();
       painting = true;
@@ -168,6 +182,7 @@ export function start({ send, box, viewEl, worker, loaders }) {
   window.addEventListener(
     "pointermove",
     (e) => {
+      if (mode) updateCursor(e);
       if (!painting) return;
       e.stopPropagation();
       paint(e);
@@ -176,6 +191,10 @@ export function start({ send, box, viewEl, worker, loaders }) {
   );
   for (const type of ["pointerup", "pointercancel"])
     window.addEventListener(type, stop, true);
+  window.addEventListener('blur', cursor.hide);
+  window.addEventListener('truescene:file', ({ detail }) => {
+    if (!detail?.open) cursor.hide();
+  });
   window.addEventListener(
     "click",
     (e) => {
@@ -194,8 +213,11 @@ export function start({ send, box, viewEl, worker, loaders }) {
         .querySelectorAll(".brush-tools button")
         .forEach((x) => x.classList.toggle("on", x.dataset.mode === mode));
       viewEl.style.cursor = mode ? "crosshair" : "";
+      if (mode && lastPointer) updateCursor(lastPointer);
+      else if (!mode) cursor.hide();
       if (mode) panel.parentNode.open = true;
     };
+  window.addEventListener('blur', cursor.hide);
 
   clear.onclick = () => {
     if (!mask.width) resize();
