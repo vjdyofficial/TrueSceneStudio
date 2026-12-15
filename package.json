@@ -38,6 +38,20 @@
           "role": "Editor"
         },
         {
+          "ext": "bmskd",
+          "name": "TrueScene Brush Mask Depth",
+          "description": "TrueScene Brush Mask Depth",
+          "icon": "icons/fileformat/iconfile_brushmask_depth.ico",
+          "role": "Editor"
+        },
+        {
+          "ext": "bmsks",
+          "name": "TrueScene Brush Mask Selective",
+          "description": "TrueScene Brush Mask Selective",
+          "icon": "icons/fileformat/iconfile_brushmask_selective.ico",
+          "role": "Editor"
+        },
+        {
           "ext": "cube",
           "name": "TrueScene Color LUT Preset",
           "description": "TrueScene Color LUT Preset",
