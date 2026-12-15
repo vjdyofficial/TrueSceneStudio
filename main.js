@@ -3,13 +3,12 @@ const { app, BrowserWindow, Menu, shell, nativeTheme } = require("electron");
 const { ipcMain, dialog } = require("electron");
 const path = require("path");
 const { noDeprecation } = require("process");
+const { spawn } = require("child_process");
 const sharp = require("sharp");
 const fs = require("fs");
 const fsp = require("fs").promises;
 
 app.setAppUserModelId("app.vjdyofficial.media.truescene");
-
-
 
 async function previewPrint() {
   try {
@@ -42,6 +41,153 @@ async function previewPrint() {
     console.error("Print preview failed:", error);
   }
 }
+
+let fontPickerProcess = null;
+let fontPickerPending = null;
+let fontPickerQueue = Promise.resolve();
+
+function startFontPicker(hwnd) {
+    if (fontPickerProcess && !fontPickerProcess.killed) {
+        return fontPickerProcess;
+    }
+
+    const script = path.join(
+        __dirname,
+        "modules",
+        "powershell",
+        "font-picker.ps1"
+    );
+
+    fontPickerProcess = spawn("powershell.exe", [
+        "-NoProfile",
+        "-STA",
+        "-ExecutionPolicy", "Bypass",
+        "-File", script,
+        "-OwnerHandle", hwnd
+    ], {
+        windowsHide: true,
+        stdio: ["pipe", "pipe", "pipe"]
+    });
+
+    let buffer = "";
+
+    fontPickerProcess.stdout.on("data", data => {
+
+        buffer += data.toString();
+
+        let newline;
+
+        while ((newline = buffer.indexOf("\n")) !== -1) {
+
+            const line = buffer.slice(0, newline).trim();
+            buffer = buffer.slice(newline + 1);
+
+            if (!line) continue;
+
+            try {
+                const result = JSON.parse(line);
+
+                if (fontPickerPending) {
+                    fontPickerPending.resolve(result);
+                    fontPickerPending = null;
+                }
+
+            } catch (error) {
+                console.error("[FONT PICKER] Invalid response:", line);
+            }
+        }
+    });
+
+    fontPickerProcess.stderr.on("data", data => {
+        console.error("[FONT PICKER PS]", data.toString());
+    });
+
+    fontPickerProcess.on("error", error => {
+        console.error("[FONT PICKER] Process error:", error);
+
+        if (fontPickerPending) {
+            fontPickerPending.reject(error);
+            fontPickerPending = null;
+        }
+
+        fontPickerProcess = null;
+    });
+
+    fontPickerProcess.on("close", code => {
+        console.log("[FONT PICKER] PowerShell exited:", code);
+
+        if (fontPickerPending) {
+            fontPickerPending.reject(
+                new Error("Font picker process exited.")
+            );
+            fontPickerPending = null;
+        }
+        fontPickerProcess = null;
+    });
+
+    return fontPickerProcess;
+}
+
+function sendFontPickerRequest(options) {
+    return new Promise((resolve, reject) => {
+
+        if (!fontPickerProcess || fontPickerProcess.killed) {
+            return reject(new Error("Font picker process is not running."));
+        }
+
+        fontPickerPending = { resolve, reject };
+
+        const request = JSON.stringify(options) + "\n";
+
+        fontPickerProcess.stdin.write(request, error => {
+
+            if (error && fontPickerPending) {
+                fontPickerPending.reject(error);
+                fontPickerPending = null;
+            }
+        });
+    });
+}
+
+ipcMain.handle("FONT_PICKER_OPEN", (event, options = {}) => {
+
+    // Serialize requests to avoid opening two dialogs at once
+    fontPickerQueue = fontPickerQueue.then(async () => {
+
+        if (!mainWindow || mainWindow.isDestroyed()) {
+            return [];
+        }
+
+        const minSize = Number(options.minSize ?? 8);
+        const maxSize = Number(options.maxSize ?? 24);
+
+        if (
+            !Number.isInteger(minSize) ||
+            !Number.isInteger(maxSize) ||
+            minSize < 1 ||
+            maxSize < minSize ||
+            maxSize > 1000
+        ) {
+            throw new Error("Invalid font size range.");
+        }
+
+        const handleBuffer = mainWindow.getNativeWindowHandle();
+
+        const hwnd = handleBuffer.length >= 8
+            ? handleBuffer.readBigUInt64LE(0).toString()
+            : handleBuffer.readUInt32LE(0).toString();
+
+        startFontPicker(hwnd);
+
+        return await sendFontPickerRequest({
+            minSize,
+            maxSize
+        });
+
+    });
+
+    return fontPickerQueue;
+});
 
 const ICC = {
   srgb: path.join(__dirname, "profiles", "sRGB-v2-magic.icc"),
@@ -396,6 +542,23 @@ ipcMain.on("truescene:theme", (_e, theme) => {
     nativeTheme.themeSource = theme;
 });
 
+ipcMain.handle("truescene:webgl-fatal", async (event) => {
+  const win = BrowserWindow.fromWebContents(event.sender);
+  const { response } = await dialog.showMessageBox(win, {
+    type: "error",
+    buttons: ["Restart Now", "Later"],
+    defaultId: 0,
+    cancelId: 1,
+    title: "TrueScene Studio",
+    message: "WebGL2 could not be restored.",
+    detail: "Restart TrueScene Studio to restore image rendering.",
+  });
+  if (response === 0) {
+    app.relaunch();
+    app.exit(0);
+  }
+});
+
 // Export .cube
 ipcMain.handle("truescene:export-cube", async (e, { name, text }) => {
   const win = BrowserWindow.fromWebContents(e.sender);
@@ -419,6 +582,24 @@ ipcMain.handle("truescene:export-hald", async (e, { name, data }) => {
   });
   if (canceled || !filePath) return null;
   await fs.promises.writeFile(filePath, Buffer.from(data));
+  return filePath;
+});
+
+ipcMain.handle("truescene:export-palette", async (e, { name, text }) => {
+  if (typeof text !== "string" || Buffer.byteLength(text, "utf8") > 1024 * 1024)
+    throw new Error("Invalid color palette data.");
+  JSON.parse(text);
+  const win = BrowserWindow.fromWebContents(e.sender);
+  const safeName = path.basename(String(name || "color-palette.json"))
+    .replace(/[\\/:*?"<>|]+/g, "_");
+  const defaultName = /\.json$/i.test(safeName) ? safeName : `${safeName}.json`;
+  const { canceled, filePath } = await dialog.showSaveDialog(win, {
+    title: "Export Color Palette",
+    defaultPath: path.join(app.getPath("documents"), defaultName),
+    filters: [{ name: "JSON palette", extensions: ["json"] }],
+  });
+  if (canceled || !filePath) return null;
+  await fsp.writeFile(filePath, text, "utf8");
   return filePath;
 });
 
@@ -567,19 +748,21 @@ function createWindow() {
           },
         },
         {
-          label: "Reset adjustments",
+          label: "Reset Adjustments",
           accelerator: "CmdOrCtrl+Shift+R",
           click: () => mainWindow.webContents.send("action", "reset"),
         },
         {
-          label: "Exit",
-          accelerator: "Alt+F4",
-          click: () => CloseWindowConfirm(),
+          label: "Close File",
+          accelerator: "Ctrl+W",
+          click: () => {
+            mainWindow.webContents.send("closefile");
+          },
         },
         {
-          label: "Restart",
-          accelerator: "Alt+F5",
-          click: () => restartApp(),
+          label: "Exit App",
+          accelerator: "Alt+F4",
+          click: () => CloseWindowConfirm(),
         },
       ],
     },

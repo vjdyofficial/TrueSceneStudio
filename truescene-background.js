@@ -1,7 +1,8 @@
 // Queue export in its own worker, so the photo on screen is never touched
 import { parseCube } from './truescene-export.js';
+import { customPalette, extractPalette } from './truescene-palette.js';
 const clone = o => JSON.parse(JSON.stringify(o));
-const perPhoto = /^(points|depthPoints|lensDepthPoints|crop|redEyes|gradMaskOn|gradInvert|gradShowMask|gradShape|grad(X1|Y1|X2|Y2|Exp|Con|Sat|Temp))$|^lens(X|Y|Pts|Points)/;
+const perPhoto = /^(points|picks|perspX|perspY|perspZ|crop|redEyes|depthPoints|lensDepthPoints|lensX|lensY|mbX|mbY|gradX1|gradY1|gradX2|gradY2|dofShowMask|lensShow|maskShow|gradShowMask|subjectMaskShow)$/i;
 
 export async function createBackground(main) {
   const worker = new Worker('truescene-worker.js'), canvas = new OffscreenCanvas(1, 1);
@@ -44,19 +45,46 @@ export async function createBackground(main) {
         worker.postMessage({ type: 'reset' });
         if (lut) { const { size, data } = parseCube(await lib.readLut(lut)); worker.postMessage({ type: 'lut', size, data }, [data.buffer]); }
         // never bake the helper overlays into an export
-        worker.postMessage({ type: 'params', params: { ...params, dofShowMask: false, lensShow: false, maskShow: false, gradShowMask: false } });
+        worker.postMessage({ type: 'params', params: { ...params, dofShowMask: false, lensShow: false, maskShow: false, gradShowMask: false, subjectMaskShow: false } });
+        let depthMask = null, subjectMask = null;
         if (choice === 'saved') {
-          const mask = await lib.loadBrushMask(file.name);
+          [depthMask, subjectMask] = await Promise.all([
+            lib.loadBrushMask(file.name, 'depth'),
+            lib.loadBrushMask(file.name, 'subject'),
+          ]);
+          const mask = await lib.loadBrushMask(file.name, 'brush');
           if (mask) {
             const data = new Uint8ClampedArray(mask.width * mask.height * 4);
             for (let i = 0; i < mask.alpha.length; i++) data[i * 4 + 3] = mask.alpha[i];
             worker.postMessage({ type: 'brushMask', width: mask.width, height: mask.height, data }, [data.buffer]);
           }
         }
-        // depth of field needs a subject mask made for this very photo
-        if (params.dof > 0 && params.dofOn !== false) {
+        const needsDepth = (params.dofOn !== false && (params.dof > 0 || params.dofShowMask)) ||
+          (params.lensOn !== false && (params.lens > 0 || params.lensShow)) ||
+          (params.mb > 0 && params.mbOn !== false && params.mbMaskMode > 0);
+        const needsSubject = params.subjectMaskOn || params.subjectMaskShow;
+        let detectedMask = null;
+        if ((needsDepth && !depthMask) || (needsSubject && !subjectMask)) {
           const { detectSubject } = await import('./truescene-dof.js');
-          await detectSubject(worker);
+          detectedMask = await detectSubject(worker, main.o.maskModel, () => true, true);
+        }
+        const sendMask = (mask, maskKind) => {
+          if (!mask) return;
+          const data = new Uint8Array(mask.alpha || mask.data);
+          worker.postMessage({ type: 'mask', maskKind, width: mask.width, height: mask.height, data }, [data.buffer]);
+        };
+        sendMask(depthMask || (detectedMask && needsDepth ? detectedMask : null), 'depth');
+        sendMask(subjectMask || (detectedMask && needsSubject ? detectedMask : null), 'subject');
+        if (main.o.palette?.enabled) {
+          let swatches = main.o.palette.swatches || [];
+          if (main.o.palette.source === 'photo') {
+            const { bitmap } = await module.snapshot(256);
+            try { swatches = extractPalette(bitmap, main.o.palette.seed, main.o.palette.count); }
+            finally { bitmap.close(); }
+          } else if (main.o.palette.source === 'custom') {
+            swatches = customPalette(main.o.palette.baseColor, main.o.palette.count);
+          }
+          out.palette({ ...main.o.palette, swatches });
         }
         out.source(file);
         if (await out.saveascopy({ dir }) === null) throw new Error('save was canceled');

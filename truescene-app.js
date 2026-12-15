@@ -3,8 +3,21 @@ import { exports, snapshot } from './truescene-export.js';
 const ipc = window.require?.('electron').ipcRenderer;
 const $ = id => document.getElementById(id);
 const KEY = 'truescene.settings';
-const S = { previewMax: 512, interval: 500, theme: 'system', navigator: true, scopes: true, cie: 'auto', info: true, rgb: true, cmyk: true, export: {} };
+const S = { previewMax: 512, interval: 500, theme: 'system', navigator: true, scopes: true, cie: 'auto', info: true, rgb: true, cmyk: true, maskModel: 'deeplab_v3.tflite', imageRendering: 'auto', export: {} };
 try { Object.assign(S, JSON.parse(localStorage.getItem(KEY))); } catch {}
+const bundledMaskModels = ['deeplab_v3.tflite', 'selfie_multiclass_256x256.tflite', 'selfie_segmenter.tflite'];
+const maskModels = (() => {
+  try { return globalThis.require('fs').readdirSync('./models').filter(name => /^\w[\w.-]*\.tflite$/i.test(name)); }
+  catch { return [...bundledMaskModels]; }
+})();
+const maskModelLabels = {
+  'deeplab_v3.tflite': 'DeepLab v3',
+  'selfie_multiclass_256x256.tflite': 'Selfie Multiclass',
+  'selfie_segmenter.tflite': 'Selfie Segmenter',
+};
+if (!maskModels.length) maskModels.push('deeplab_v3.tflite');
+if (!maskModels.includes(S.maskModel)) S.maskModel = maskModels[0];
+if (!['auto', 'smooth', 'high-quality', 'pixelated', 'crisp-edges'].includes(S.imageRendering)) S.imageRendering = 'auto';
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch {} };
 
 export function start(worker) {
@@ -213,6 +226,8 @@ export function start(worker) {
     <section data-s="preview"><h3>Preview</h3>
       ${pick('previewMax', 'Render size while editing', [[512, '512 px'], [800, '800 px'], [1000, '1000 px'], [1600, '1600 px'], [2400, '2400 px'], [100000, 'Full']])}
       ${pick('interval', 'Blur render interval', [[100, '100 ms'], [250, '250 ms'], [500, '500 ms'], [1000, '1 second']])}
+      ${pick('maskModel', 'Masking model', maskModels.map(name => [name, maskModelLabels[name] || name]))}
+      ${pick('imageRendering', 'Image rendering style', [['auto', 'Auto'], ['smooth', 'Smooth'], ['high-quality', 'High quality'], ['pixelated', 'Pixelated'], ['crisp-edges', 'Crisp edges']])}
       ${pick('theme', 'App theme', [['system', 'System'], ['light', 'Light'], ['dark', 'Dark']])}
       ${check('navigator', 'Zoom navigator')}</section>
     <section data-s="monitors"><h3>Monitors</h3>
@@ -234,6 +249,9 @@ export function start(worker) {
     worker.postMessage({ type: 'params', params: {} }); // redraw the scopes
     worker.postMessage({ type: 'settings', previewMax: +S.previewMax, interval: +S.interval });
     ipc?.send('truescene:theme', S.theme);
+    document.documentElement.style.setProperty('--truescene-image-rendering', S.imageRendering);
+    window.truesceneSettings = S;
+    exports.o.maskModel = S.maskModel;
     $('nav').style.display = S.navigator ? '' : 'none';
     $('scopes').style.display = S.scopes ? '' : 'none';
     $('mProps').hidden = !S.info; $('mRgb').hidden = !S.rgb; $('mCmyk').hidden = !S.cmyk;
@@ -242,12 +260,16 @@ export function start(worker) {
   set.querySelectorAll('[data-k]').forEach(el => {
     const k = el.dataset.k, box = el.type === 'checkbox';
     el[box ? 'checked' : 'value'] = S[k];
-    el.onchange = () => { S[k] = box ? el.checked : el.value; save(); apply(); };
+    el.onchange = () => {
+      S[k] = box ? el.checked : el.value; save(); apply();
+      if (k === 'maskModel' && file && document.body.dataset.fileOpen === 'true') window.detectSubjectMask?.();
+    };
   });
 
   const source = exports.source;
   exports.source = function (f) {
-    file = f; $('mName').textContent = f.name; $('mCam').textContent = ''; apply();
+    file = f || null; $('mName').textContent = f?.name || ''; $('mCam').textContent = ''; apply();
+    if (!f) return source.call(this, null);
     camera(f).then(t => { if (file === f) $('mCam').innerText = t; }).catch(() => {});
     return source.call(this, f);
   };
@@ -257,24 +279,33 @@ export function start(worker) {
   worker.addEventListener('message', ({ data: m }) => {
     if (m.type !== 'rendered' || !file) return;
     clearTimeout(timer);
+    const renderedFile = file;
     timer = setTimeout(async () => {
-      const { bitmap, fullW, fullH } = await snapshot(64);
-      const g = new OffscreenCanvas(bitmap.width, bitmap.height).getContext('2d'); g.drawImage(bitmap, 0, 0); bitmap.close();
-      const d = g.getImageData(0, 0, g.canvas.width, g.canvas.height).data, sum = [0, 0, 0, 0, 0, 0, 0];
-      for (let i = 0; i < d.length; i += 4) { // RGB and (uncalibrated) CMYK averages
-        const rgb = [d[i] / 255, d[i + 1] / 255, d[i + 2] / 255], k = 1 - Math.max(...rgb);
-        [...rgb, ...rgb.map(v => k < 1 ? (1 - v - k) / (1 - k) : 0), k].forEach((v, j) => sum[j] += v);
+      try {
+        const { bitmap, fullW, fullH } = await snapshot(64);
+        if (file !== renderedFile) { bitmap.close(); return; }
+        const g = new OffscreenCanvas(bitmap.width, bitmap.height).getContext('2d'); g.drawImage(bitmap, 0, 0); bitmap.close();
+        const d = g.getImageData(0, 0, g.canvas.width, g.canvas.height).data, sum = [0, 0, 0, 0, 0, 0, 0];
+        for (let i = 0; i < d.length; i += 4) { // RGB and (uncalibrated) CMYK averages
+          const rgb = [d[i] / 255, d[i + 1] / 255, d[i + 2] / 255], k = 1 - Math.max(...rgb);
+          [...rgb, ...rgb.map(v => k < 1 ? (1 - v - k) / (1 - k) : 0), k].forEach((v, j) => sum[j] += v);
+        }
+        const a = sum.map(v => v / (d.length / 4) * 100);
+        document.body.dataset.rgb = JSON.stringify({ r: a[0], g: a[1], b: a[2] });
+        document.body.dataset.cmyk = JSON.stringify({ c: a[3], m: a[4], y: a[5], k: a[6] });
+        $('mSize').textContent = `${fullW} × ${fullH} · ${(fullW * fullH / 1e6).toFixed(1)} MP · ${(file.size / 1048576).toFixed(1)} MB`;
+        bars($('mRgb'), [['R', a[0], '#f55'], ['G', a[1], '#5c5'], ['B', a[2], '#59f']]);
+        bars($('mCmyk'), [['C', a[3], '#0cd'], ['M', a[4], '#e3a'], ['Y', a[5], '#ed3'], ['K', a[6], '#999']]);
+      } catch (error) {
+        if (file === renderedFile) console.error('Color average calculation failed:', error);
       }
-      const a = sum.map(v => v / (d.length / 4) * 100);
-      $('mSize').textContent = `${fullW} × ${fullH} · ${(fullW * fullH / 1e6).toFixed(1)} MP · ${(file.size / 1048576).toFixed(1)} MB`;
-      bars($('mRgb'), [['R', a[0], '#f55'], ['G', a[1], '#5c5'], ['B', a[2], '#59f']]);
-      bars($('mCmyk'), [['C', a[3], '#0cd'], ['M', a[4], '#e3a'], ['Y', a[5], '#ed3'], ['K', a[6], '#999']]);
     }, 200);
   });
 
   // ---- Commands (menu bar in main.js, or DevTools: app.exportCopy()) ----
   const app = {
     open: path => path && window.openImage(path),
+    unloadFile: () => window.unloadFile?.(),
     loadLUT: path => {
       if (!path) return;
       const fs = window.require('fs'), name = window.require('path').basename(path);

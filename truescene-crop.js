@@ -19,6 +19,7 @@ export function start({ state, send, loaders, viewEl }) {
     if (window.toggleTool?.('crop') !== 'crop') return;
     const before = state.crop || null;
     send({ crop: null }); // show the whole photo while choosing
+    document.getElementById('viewport').dataset.cropping = 'true';
     let box = before ? [...before] : [0, 0, 1, 1], drag = null, frame;
     const layer = document.createElement('div'), mark = document.createElement('div'), bar = document.createElement('div');
     layer.style.cssText = 'position:fixed;z-index:50;cursor:crosshair;overflow:visible;touch-action:none';
@@ -47,6 +48,7 @@ export function start({ state, send, loaders, viewEl }) {
     };
     const close = value => {
       cancelAnimationFrame(frame); layer.remove(); bar.remove(); ui = null; cancelCrop = null;
+      delete document.getElementById('viewport').dataset.cropping;
       removeEventListener('keydown', key);
       send({ crop: value });
       if (window.activeTool?.() === 'crop') window.toggleTool('crop');
@@ -60,6 +62,29 @@ export function start({ state, send, loaders, viewEl }) {
       if (handle.includes('n')) { y = Math.min(bottom - .02, p[1]); h = bottom - y; }
       if (handle.includes('s')) h = Math.max(.02, p[1] - y);
       return [Math.max(0, x), Math.max(0, y), Math.min(w, 1 - x), Math.min(h, 1 - y)];
+    };
+    const lockAspect = (initial, handle, next, ratio, r) => {
+      if (!ratio) return next;
+      const ar = ratio * r.height / r.width;
+      let [x, y, w, h] = next;
+      if (handle === 'n' || handle === 's') w = h * ar;
+      else if (handle === 'e' || handle === 'w') h = w / ar;
+      else if (w / Math.max(h, 1e-6) > ar) w = h * ar;
+      else h = w / ar;
+      const fixedX = handle.includes('w') ? initial[0] + initial[2] : handle.includes('e') ? initial[0] : initial[0] + initial[2] / 2;
+      const fixedY = handle.includes('n') ? initial[1] + initial[3] : handle.includes('s') ? initial[1] : initial[1] + initial[3] / 2;
+      x = handle.includes('w') ? fixedX - w : handle.includes('e') ? fixedX : fixedX - w / 2;
+      y = handle.includes('n') ? fixedY - h : handle.includes('s') ? fixedY : fixedY - h / 2;
+      const scale = Math.min(1, 1 / Math.max(w, 1e-6), 1 / Math.max(h, 1e-6));
+      w *= scale; h *= scale;
+      x = Math.max(0, Math.min(1 - w, x)); y = Math.max(0, Math.min(1 - h, y));
+      return [x, y, w, h];
+    };
+    aspect.onchange = () => {
+      const r = viewEl.getBoundingClientRect(), ratio = +aspect.value;
+      if (!ratio || !box[2] || !box[3]) return;
+      const ar = ratio * r.height / r.width, w = Math.min(box[2], box[3] * ar, 1), h = Math.min(w / ar, 1);
+      box = [Math.min(box[0], 1 - w), Math.min(box[1], 1 - h), w, h];
     };
     layer.onpointerdown = e => {
       if (e.button !== 0) return;
@@ -90,7 +115,8 @@ export function start({ state, send, loaders, viewEl }) {
         const y = Math.min(1 - drag.box[3], Math.max(0, drag.box[1] + p[1] - drag.from[1]));
         box = [x, y, drag.box[2], drag.box[3]];
       } else {
-        box = resizeBox(drag.box, drag.handle, p);
+        const resized = resizeBox(drag.box, drag.handle, p);
+        box = lockAspect(drag.box, drag.handle, resized, ratio, r);
       }
     };
     apply.onclick = () => close(box[2] > .02 && box[3] > .02 && (box[2] < 1 || box[3] < 1) ? box : null);

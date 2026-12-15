@@ -20,11 +20,17 @@ export async function rollback(name, steps = 1) { // params from `steps` saves a
   return (await loadEdits(name))?.history?.[steps - 1]?.params || null;
 }
 
-// Brush masks: BMSK, uint32 width/height, then one alpha byte per pixel.
-const brushMaskPath = name => path.join(BRUSH_MASKS, `${path.basename(String(name), path.extname(String(name)))}.bmsk`);
-export async function loadBrushMask(name) {
+// Mask files use BMSK, uint32 width/height, then one byte per pixel.
+const maskExtensions = { brush: '.bmsk', depth: '.bmskd', subject: '.bmsks' };
+const brushMaskPath = (name, kind = 'brush') => {
+  const extension = maskExtensions[kind];
+  if (!extension) throw new Error(`Unknown brush mask type: ${kind}`);
+  return path.join(BRUSH_MASKS, `${path.basename(String(name), path.extname(String(name)))}${extension}`);
+};
+export async function loadBrushMask(name, kind = 'brush') {
+  const file = brushMaskPath(name, kind);
   try {
-    const data = await fsp.readFile(brushMaskPath(name));
+    const data = await fsp.readFile(file);
     if (data.length < 12 || data.toString('ascii', 0, 4) !== 'BMSK') throw new Error('Invalid brush mask header');
     const width = data.readUInt32LE(4), height = data.readUInt32LE(8);
     if (!width || !height || width > 4096 || height > 4096 || data.length !== 12 + width * height)
@@ -35,15 +41,16 @@ export async function loadBrushMask(name) {
     throw err;
   }
 }
-export async function saveBrushMask(name, width, height, alpha) {
+export async function saveBrushMask(name, width, height, alpha, kind = 'brush') {
   if (!Number.isInteger(width) || !Number.isInteger(height) || width < 1 || height < 1
       || width > 4096 || height > 4096 || alpha.length !== width * height)
     throw new Error('Invalid brush mask dimensions or data');
+  const file = brushMaskPath(name, kind);
   const data = Buffer.allocUnsafe(12 + alpha.length);
   data.write('BMSK', 0, 'ascii');
   data.writeUInt32LE(width, 4); data.writeUInt32LE(height, 8);
   Buffer.from(alpha.buffer, alpha.byteOffset, alpha.byteLength).copy(data, 12);
-  await fsp.writeFile(brushMaskPath(name), data);
+  await fsp.writeFile(file, data);
 }
 
 // LUT library: imported .cube files are copied to <appData>/TrueScene Studio/luts/

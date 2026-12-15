@@ -35,11 +35,20 @@ export function depthView(host, worker, snapshot) {
   }
   const request = () => { if (panel.open) worker.postMessage({ type: 'depthMap' }); };
   worker.addEventListener('message', async ({ data: m }) => {
-    if (m.type !== 'depth') return;
+    if (m.type !== 'depth' || document.body.dataset.fileOpen !== 'true') return;
     map = m;
-    const { bitmap } = await snapshot(256), c = new OffscreenCanvas(m.width, m.height).getContext('2d');
-    c.drawImage(bitmap, 0, 0, m.width, m.height); bitmap.close();
-    colors = c.getImageData(0, 0, m.width, m.height).data; draw();
+    let bitmap;
+    try {
+      ({ bitmap } = await snapshot(256));
+      if (document.body.dataset.fileOpen !== 'true') return;
+      const c = new OffscreenCanvas(m.width, m.height).getContext('2d');
+      c.drawImage(bitmap, 0, 0, m.width, m.height);
+      colors = c.getImageData(0, 0, m.width, m.height).data; draw();
+    } catch (error) {
+      if (document.body.dataset.fileOpen === 'true') console.error('Depth preview refresh failed:', error);
+    } finally {
+      bitmap?.close();
+    }
   });
   panel.addEventListener('toggle', request);
   cv.onpointerdown = e => { cv.setPointerCapture(e.pointerId); last = e; };

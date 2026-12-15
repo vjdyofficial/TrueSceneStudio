@@ -37,6 +37,8 @@
       <!-- before #view: the proof filter only targets following sibling canvases -->
       <canvas id="overlay" aria-hidden="true"></canvas>
       <canvas id="view"></canvas>
+      <canvas id="before" aria-hidden="true" hidden></canvas>
+      <button id="compareDivider" type="button" aria-label="Drag to compare before and after" hidden></button>
     </div>
     <canvas id="nav" hidden title="Navigator: click or drag to move"></canvas>
   </div>
@@ -88,19 +90,90 @@
     <button id="redo" title="Rndo">
       <img src="icons/monosource/redo.svg" class="tint">
     </button>
+    <button id="compareToggle" type="button" aria-pressed="false" disabled>Before / After</button>
+    <label id="compareControl" title="Drag to reveal before or after"><input id="compareRange" type="range" min="0" max="100" value="50" disabled></label>
   </div>
 <script>
 const worker = new Worker('truescene-worker.js');
 const viewCanvas = document.getElementById('view'), viewportBox = document.getElementById('viewport');
+const beforeCanvas = document.getElementById('before'), compareToggle = document.getElementById('compareToggle');
+const compareRange = document.getElementById('compareRange'), compareDivider = document.getElementById('compareDivider');
 const view = viewCanvas.transferControlToOffscreen();
 worker.postMessage({ type: 'init', canvas: view }, [view]);
 
-let previewDimensions;
+let previewDimensions, comparisonEnabled = false, comparisonRevision = 0, comparisonRequest = 0, comparisonListener = null;
+const updateComparisonSplit = () => {
+  const split = `${compareRange.value}%`;
+  viewportBox.style.setProperty('--before-after', split);
+  const viewportRect = viewportBox.getBoundingClientRect();
+  const imageRect = beforeCanvas.hidden ? null : beforeCanvas.getBoundingClientRect();
+  compareDivider.style.left = `${(imageRect?.left ?? viewportRect.left + viewportRect.width / 2) - viewportRect.left
+    + (imageRect?.width ?? 0) * compareRange.value / 100}px`;
+  compareDivider.style.top = `${(imageRect?.top ?? viewportRect.top) - viewportRect.top}px`;
+  compareDivider.style.height = `${imageRect?.height ?? viewportRect.height}px`;
+  compareDivider.style.bottom = 'auto';
+};
+window.updateBeforeAfterSplit = updateComparisonSplit;
+async function refreshBeforeAfter() {
+  if (!comparisonEnabled) return;
+  const revision = ++comparisonRevision, id = ++comparisonRequest;
+  if (comparisonListener) worker.removeEventListener('message', comparisonListener);
+  const onMessage = ({ data: message }) => {
+    if (message.type !== 'snapshot' || message.id !== id) return;
+    worker.removeEventListener('message', onMessage);
+    comparisonListener = null;
+    if (message.error) return;
+    message.bitmap?.close();
+    if (revision !== comparisonRevision || !comparisonEnabled || !message.beforeBitmap) {
+      message.beforeBitmap?.close();
+      return;
+    }
+    beforeCanvas.width = message.beforeBitmap.width; beforeCanvas.height = message.beforeBitmap.height;
+    beforeCanvas.getContext('2d').drawImage(message.beforeBitmap, 0, 0);
+    message.beforeBitmap.close();
+  };
+  comparisonListener = onMessage;
+  worker.addEventListener('message', onMessage);
+  worker.postMessage({ type: 'snapshot', id, size: 1600, before: true });
+}
+function setComparison(enabled) {
+  comparisonEnabled = enabled;
+  comparisonRevision++;
+  if (!enabled && comparisonListener) {
+    worker.removeEventListener('message', comparisonListener);
+    comparisonListener = null;
+  }
+  beforeCanvas.hidden = !enabled;
+  compareDivider.hidden = !enabled;
+  compareRange.value = '50';
+  compareToggle.setAttribute('aria-pressed', String(enabled));
+  compareToggle.classList.toggle('on', enabled);
+  updateComparisonSplit();
+  if (enabled) refreshBeforeAfter();
+}
+compareToggle.onclick = () => setComparison(!comparisonEnabled);
+compareRange.oninput = updateComparisonSplit;
+let dividerDrag = false;
+compareDivider.onpointerdown = event => {
+  dividerDrag = true; compareDivider.setPointerCapture(event.pointerId); event.preventDefault();
+};
+compareDivider.onpointermove = event => {
+  if (!dividerDrag) return;
+  const bounds = beforeCanvas.getBoundingClientRect();
+  if (!bounds.width) return;
+  compareRange.value = Math.max(0, Math.min(100, Math.round((event.clientX - bounds.left) / bounds.width * 100)));
+  updateComparisonSplit();
+};
+compareDivider.onpointerup = compareDivider.onpointercancel = () => { dividerDrag = false; };
+updateComparisonSplit();
 const fitPreviewCanvas = () => {
   if (!previewDimensions || !viewportBox.clientWidth || !viewportBox.clientHeight) return;
   const scale = Math.min(viewportBox.clientWidth / previewDimensions.width, viewportBox.clientHeight / previewDimensions.height);
   viewCanvas.style.width = `${previewDimensions.width * scale}px`;
   viewCanvas.style.height = `${previewDimensions.height * scale}px`;
+  beforeCanvas.style.width = viewCanvas.style.width;
+  beforeCanvas.style.height = viewCanvas.style.height;
+  updateComparisonSplit();
 };
 const setPreviewDimensions = ({ width, height }) => {
   if (!(width > 0 && height > 0)) return;
@@ -120,8 +193,15 @@ worker.onmessage = ({ data: m }) => {
   else if (m.type === 'rendered') {
     notify('render', 'done', 'Ready');
     setPreviewDimensions(m);
+    refreshBeforeAfter();
   } else if (m.type === 'dimensions') setPreviewDimensions(m);
+  else if (m.type === 'webgl-context-lost') notify('render', 'error', 'WebGL2 context lost; attempting recovery…');
   else if (m.type === 'error') notify('app', 'error', m.message);
+  else if (m.type === 'webgl-fatal') {
+    const ipc = window.require?.('electron')?.ipcRenderer;
+    if (ipc) ipc.invoke('truescene:webgl-fatal').catch(error => notify('app', 'error', `WebGL recovery failed: ${error.message}`));
+    else notify('app', 'error', 'WebGL2 could not be restored. Restart the app to restore rendering.');
+  }
   if (m.type === 'cube') window.saveCube(m.text);
   else if (m.type === 'image') download(m.blob, 'truescene.jpg');
   else if (m.type === 'error') console.error('TrueScene worker:', m.message);
@@ -136,6 +216,7 @@ const PANELS = {
   Color: [['temp','Temperature'],['tint','Tint'],['vibrance','Vibrance'],['saturation','Saturation'],['lutAmt','LUT amount',0,1,1]],
   'Color Equalizer': [],   // built by colorMixer() in truescene-ui.js
   'Color Grading': [],     // built by colorGrading() in truescene-ui.js
+  'Color Palette': [],
   Selective: [],
   Detail: [['sharpen','Sharpen / blur',-1,1],['sharpenEdges','Sharpen edges',0,1],['structure','Structure',0,1]],
   Effects: [
@@ -149,10 +230,10 @@ const PANELS = {
     ['drama','Drama',0,1,0,'Drama'], ['dramaClarity','Drama detail',0,1,.6], ['dramaDesat','Drama fade color',0,1,.3],
     ['fog','Fog',0,1,0,'Fog'], ['fogHeight','Fog height',0,1.3,1.3], ['fogPatch','Fog patchiness',0,1,.3],
     ['relight','Relight',-1,1,0,'Relight'], ['relightSize','Light size',.05,1,.4], ['relightWarm','Warmth',-1,1,.5], ['relightX','Light X',0,1,.5], ['relightY','Light Y',0,1,.5]],
-  'Motion blur': { bypass: 'mb', s: [['mb','Amount',0,1],['mbSize','Streak length',0,1,.5],['mbAngle','Angle',-180,180,0],['mbX','Center X',0,1,.5],['mbY','Center Y',0,1,.5]] },
   'Gradient Map': [['duo','Mix',0,1,0],['duoBal','Balance',-1,1,0],['duoCon','Contrast',0,1,0]],
   'Double exposure': [['dx','Strength',0,1,0]],
   'Brush mask': [],
+  'Subject mask': { bypass: 'subjectMask', s: [['subjectNear','Near',0,1,0],['subjectFar','Far',0,1,1],['subjectSens','Depth sensitivity',0,1,.5]] },
   'Gradient mask': { bypass: 'gradMask', s: [] },
   Bloom: { bypass: 'bloom', s: [['bloom','Strength',0,1],['bloomSize','Size',0,1,.5],['bloomRange','Source range',0,1,.7],['bloomSoft','Softness',0,1,.3]] },
   Halation: { bypass: 'hal', s: [['hal','Strength',0,1],['halSize','Size',0,1,.4],['halHardness','Hardness',0,1,.5],['halGrainless','Grainless',0,1,1],
@@ -162,6 +243,7 @@ const PANELS = {
     ['dofNear','Near',0,1,0], ['dofFar','Far',0,1,1], ['dofSens','Mask sensitivity',0,1,.5],['dofGrow','Expand / shrink mask']] },
   'Lens blur': { bypass: 'lens', s: [['lens','Blur',0,1],['lensSize','Sharp area',0,1,.15],['lensTrans','Transition',0,1,.25],
     ['lensAngle','Angle',-90,90,0],['lensRatio','Ellipse shape',.3,3,1.5],['lensBokeh','Bokeh highlights',0,1,.3]] },
+  'Motion blur': { bypass: 'mb', s: [['mb','Amount',0,1],['mbSize','Streak length',0,1,.5],['mbAngle','Angle',-180,180,0],['mbX','Center X',0,1,.5],['mbY','Center Y',0,1,.5]] },
   Perspective: [['perspX','X position'],['perspY','Y position'],['perspZ','Z position'],['vertical','Vertical tilt'],['horizontal','Horizontal tilt'],
     ['rotate','Rotate',-45,45],['skew','Skew'],['scale','Scale',.5,2,1]]
 };
@@ -184,10 +266,19 @@ function slider(label, min, max, def, onInput) {
 
 function toSlug(str) {return str.toLowerCase().trim().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");}
 
-const OFF = ['bloom', 'hal', 'ca', 'dof', 'lens', 'mb', 'gradMask'], controls = {}; // effects that start switched off; key -> { set, def }
+const OFF = ['bloom', 'hal', 'ca', 'dof', 'lens', 'mb', 'gradMask', 'subjectMask'], controls = {}; // effects that start switched off; key -> { set, def }
 const root = document.getElementById('panels'), box = {};
+const setEditorEnabled = enabled => {
+  for (const id of ['tools', 'panels']) document.getElementById(id).inert = !enabled;
+  document.body.dataset.fileOpen = String(enabled);
+  compareToggle.disabled = !enabled;
+  compareRange.disabled = !enabled;
+  if (!enabled) setComparison(false);
+};
+setEditorEnabled(false);
+window.addEventListener('truescene:file', ({ detail }) => setEditorEnabled(!!detail?.open));
 // category icons that differ from the category name
-const ICONS = { 'Brush mask': 'brush', 'Motion blur': 'motion_photos_on', 'Gradient Map': 'gradient_map', 'Gradient mask': 'gradient_mask', 'Double exposure': 'camera_roll' };
+const ICONS = { 'Brush mask': 'brush', 'Motion blur': 'motion_photos_on', 'Gradient Map': 'gradient_map', 'Gradient mask': 'gradient_mask', 'Double exposure': 'camera_roll', 'Color Palette': 'style' };
 for (const [title, p] of Object.entries(PANELS)) {
   const d = document.createElement('details'); d.open = title === 'Basic';
   d.innerHTML = `<summary>
@@ -233,10 +324,66 @@ for (const [key, label, min, max, value] of [
 // Depth of field: AI subject detection runs after each photo loads
 box['Depth of field'].innerHTML = `<label class="row"><span>Show mask</span><input id="dofMask" type="checkbox"></label><p id="dofStatus" class="row"></p>`;
 document.getElementById('dofMask').onchange = e => send({ dofShowMask: e.target.checked });
-async function detect() {
-  const st = document.getElementById('dofStatus'); st.textContent = 'Detecting subject…';
-  try { const { detectSubject } = await import('./truescene-dof.js'); await detectSubject(worker); st.textContent = 'Subject detected'; }
-  catch (err) { st.textContent = 'Subject detection failed. Check the console for details.'; console.error(err); }
+let imageGeneration = 0;
+let detectionTask = null;
+const maskPaintersReady = import('./truescene-subject-paint.js').then(({ start }) => ({
+  depth: start({
+    panels: [box['Depth of field'], box['Lens blur'], box['Motion blur']],
+    viewEl: document.getElementById('view'),
+    worker,
+    maskType: 'depth',
+  }),
+  subject: start({
+    panels: [box['Subject mask']],
+    viewEl: document.getElementById('view'),
+    worker,
+    maskType: 'subject',
+  }),
+})).catch(error => {
+  console.error('Subject mask brush failed to load:', error);
+  return null;
+});
+function detect(generation = imageGeneration) {
+  const model = window.truesceneSettings?.maskModel;
+  if (detectionTask?.generation === generation && detectionTask.model === model) return detectionTask.promise;
+  const promise = runDetection(generation, model);
+  detectionTask = { generation, model, promise };
+  return promise.finally(() => {
+    if (detectionTask?.promise === promise) detectionTask = null;
+  });
+}
+async function runDetection(generation, model) {
+  const statuses = [document.getElementById('dofStatus'), document.getElementById('subjectMaskStatus')].filter(Boolean);
+  statuses.forEach(status => status.textContent = 'Detecting subject…');
+  try {
+    const maskPainters = await maskPaintersReady;
+    if (!maskPainters) throw new Error('Subject mask brushes failed to initialize.');
+    const { detectSubject } = await import('./truescene-dof.js');
+    const detected = await detectSubject(worker, model, () => generation === imageGeneration, true);
+    if (generation === imageGeneration && detected) {
+      await Promise.all([
+        maskPainters.depth.setMask(detected),
+        maskPainters.subject.setMask(detected),
+      ]);
+      statuses.forEach(status => status.textContent = 'Subject detected');
+    }
+  } catch (err) {
+    if (generation === imageGeneration) statuses.forEach(status => status.textContent = 'Subject detection failed. Check the console for details.');
+    console.error(err);
+  }
+}
+window.detectSubjectMask = () => detect();
+box['Subject mask'].innerHTML = `<label class="row"><span>Show mask</span><input id="subjectMaskShow" type="checkbox"></label>
+  <button id="subjectMaskDetect" type="button">Detect subject</button><p id="subjectMaskStatus" class="row">Detection seeds a separate mask from the depth effects.</p>
+  <h4>Subject adjustments</h4><div id="subjectAdjust"></div><h4>Background adjustments</h4><div id="backgroundAdjust"></div>`;
+document.getElementById('subjectMaskShow').onchange = e => send({ subjectMaskShow: e.target.checked });
+document.getElementById('subjectMaskDetect').onclick = () => detect();
+for (const [prefix, target] of [['subject','subjectAdjust'], ['background','backgroundAdjust']]) {
+  for (const [suffix, label, min, max] of [['Exp','Exposure',-1,1],['Con','Contrast',-1,1],['Sat','Saturation',-1,1],['Temp','Temperature',-1,1]]) {
+    const key = `${prefix}${suffix}`, row = slider(label, min, max, 0, v => send({ [key]: v }));
+    controls[key] = { set: row.set, def: 0 };
+    document.getElementById(target).append(row);
+  }
 }
 
 // Selective points and picked equalizer colors (up to 8 each)
@@ -274,11 +421,10 @@ window.toggleTool = next => {
 window.activeTool = () => tool;
 document.querySelectorAll('#tools button').forEach(b => b.onclick = () => {
   const active = window.toggleTool(b.dataset.tool);
-  if (b.dataset.tool === 'gradient') {
-    const enabled = active === 'gradient';
-    controls.gradMaskOn.set(enabled);
-    send({ gradMaskOn: enabled });
-    if (enabled) box['Gradient mask'].parentNode.open = true;
+  if (b.dataset.tool === 'gradient' && active === 'gradient') {
+    controls.gradMaskOn.set(true);
+    send({ gradMaskOn: true });
+    box['Gradient mask'].parentNode.open = true;
   }
 });
 document.getElementById('view').addEventListener('click', e => {
@@ -295,7 +441,7 @@ async function loadImageFile(f) {
   const { isRaw, loadRaw } = await import('./truescene-raw.js');
   if (isRaw(f.name)) { try { await loadRaw(f, worker); } catch (err) { console.error('RAW decode failed:', err); return false; } }
   else { const bitmap = await createImageBitmap(f); worker.postMessage({ type: 'image', bitmap }, [bitmap]); }
-  detect(); return true;
+  detect(imageGeneration); return true;
 }
 document.getElementById('file').onchange = e => e.target.files[0] && window.openImage(e.target.files[0]);
 document.getElementById('cube').onclick = () => worker.postMessage({ type: 'exportCube', size: 33 });
@@ -307,7 +453,131 @@ import { exports, connect, snapshot, parseCube } from './truescene-export.js';
 import { drawScopes, drawCIE } from './truescene-scopes.js';
 import { colorMixer, colorGrading } from './truescene-ui.js';
 import { curveEditor } from './truescene-curves.js';
+import { pickFont } from './truescene-font.js';
+import { extractPalette, customPalette } from './truescene-palette.js';
 const loaders = [];
+const PALETTE_PREFS = 'truescene.palette';
+const palettePrefs = { enabled: false, seed: 1, count: 8, source: 'photo', baseColor: '#4A78F0' };
+try { Object.assign(palettePrefs, JSON.parse(localStorage.getItem(PALETTE_PREFS))); } catch {}
+palettePrefs.enabled = !!palettePrefs.enabled;
+palettePrefs.seed = Number.isSafeInteger(+palettePrefs.seed) ? Math.max(0, Math.min(2147483647, +palettePrefs.seed)) : 1;
+palettePrefs.count = [8, 16, 24].includes(+palettePrefs.count) ? +palettePrefs.count : 8;
+palettePrefs.source = ['photo', 'custom'].includes(palettePrefs.source) ? palettePrefs.source : 'photo';
+palettePrefs.baseColor = /^#[\da-f]{6}$/i.test(palettePrefs.baseColor) ? palettePrefs.baseColor : '#4A78F0';
+let currentPalette = null, paletteRevision = 0, paletteExportButton = null, paletteImageLoading = false;
+let refreshExportPreview = () => {};
+const palettePanel = box['Color Palette'];
+palettePanel.innerHTML = `<label class="row"><span>Color palette</span><input id="paletteEnabled" type="checkbox"></label>
+  <label class="row"><span>Source</span><select id="paletteSource"><option value="photo">Photo colors</option><option value="custom">Custom base color</option></select></label>
+  <label class="row"><span>Colors</span><select id="paletteCount"><option>8</option><option>16</option><option>24</option></select></label>
+  <label class="row" id="paletteBaseRow"><span>Base color</span><input id="paletteBaseColor" type="color"></label>
+  <label class="row" id="paletteSeedRow"><span>Random seed</span><input id="paletteSeed" type="number" min="0" max="2147483647" step="1"></label>
+  <p id="paletteStatus" style="opacity:.7;margin:6px 0">Enable the palette to analyze the rendered photo.</p>
+  <div id="paletteSwatches" style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px"></div>`;
+const paletteEnabledInput = palettePanel.querySelector('#paletteEnabled');
+const paletteSeedInput = palettePanel.querySelector('#paletteSeed');
+const paletteSourceInput = palettePanel.querySelector('#paletteSource');
+const paletteCountInput = palettePanel.querySelector('#paletteCount');
+const paletteBaseInput = palettePanel.querySelector('#paletteBaseColor');
+const paletteBaseRow = palettePanel.querySelector('#paletteBaseRow');
+const paletteSeedRow = palettePanel.querySelector('#paletteSeedRow');
+const paletteStatus = palettePanel.querySelector('#paletteStatus');
+const paletteSwatches = palettePanel.querySelector('#paletteSwatches');
+paletteEnabledInput.checked = palettePrefs.enabled;
+paletteSeedInput.value = palettePrefs.seed;
+paletteSourceInput.value = palettePrefs.source;
+paletteCountInput.value = palettePrefs.count;
+paletteBaseInput.value = palettePrefs.baseColor;
+paletteBaseRow.hidden = palettePrefs.source !== 'custom';
+paletteSeedRow.hidden = palettePrefs.source === 'custom';
+function syncExportPalette() {
+  const orientation = document.getElementById('exPaletteOrientation')?.value || 'horizontal';
+  const position = document.getElementById('exPalettePosition')?.value || 'bottom-center';
+  const style = document.getElementById('exPaletteStyle')?.value || 'strip';
+  exports.palette({ enabled: palettePrefs.enabled, swatches: currentPalette || [], style, orientation, position,
+    seed: palettePrefs.seed, count: palettePrefs.count, source: palettePrefs.source, baseColor: palettePrefs.baseColor });
+  refreshExportPreview();
+}
+function showPalette(swatches) {
+  currentPalette = swatches;
+  paletteSwatches.replaceChildren();
+  for (const swatch of swatches || []) {
+    const tile = document.createElement('div');
+    tile.textContent = `${swatch.name} ${swatch.hex}`;
+    tile.title = `${swatch.name}: ${swatch.hex}`;
+    tile.style.cssText = `padding:8px 5px;border-radius:4px;text-align:center;background:${swatch.hex};color:${swatch.luminance > 0.55 ? '#111' : '#fff'};font-size:11px;text-shadow:0 1px 2px #0005`;
+    paletteSwatches.append(tile);
+  }
+  if (paletteExportButton) paletteExportButton.disabled = !swatches || !palettePrefs.enabled;
+  if (swatches) paletteStatus.textContent = `${swatches.length} colors ready.`;
+  else paletteStatus.textContent = palettePrefs.enabled && palettePrefs.source === 'photo' ? 'Waiting for a rendered photo…' : 'Enable the palette to generate colors.';
+  syncExportPalette();
+}
+const savePalettePrefs = () => {
+  try { localStorage.setItem(PALETTE_PREFS, JSON.stringify(palettePrefs)); }
+  catch (error) { console.warn('Color palette settings could not be saved:', error); }
+};
+async function refreshPalette() {
+  const revision = ++paletteRevision;
+  if (!palettePrefs.enabled) { showPalette(null); return; }
+  if (palettePrefs.source === 'custom') {
+    showPalette(customPalette(palettePrefs.baseColor, palettePrefs.count));
+    return;
+  }
+  showPalette(null);
+  if (!previewDimensions || paletteImageLoading) { showPalette(null); return; }
+  try {
+    const { bitmap } = await snapshot(256);
+    if (revision !== paletteRevision || !palettePrefs.enabled) { bitmap.close(); return; }
+    try { showPalette(extractPalette(bitmap, palettePrefs.seed, palettePrefs.count)); }
+    finally { bitmap.close(); }
+  } catch (error) {
+    if (revision !== paletteRevision) return;
+    showPalette(null);
+    paletteStatus.textContent = 'Palette analysis failed.';
+    console.error('Color palette extraction failed:', error);
+    notify('palette', 'error', `Color palette extraction failed: ${error.message}`);
+  }
+}
+paletteEnabledInput.onchange = () => {
+  palettePrefs.enabled = paletteEnabledInput.checked;
+  savePalettePrefs();
+  refreshPalette();
+};
+paletteSeedInput.onchange = () => {
+  palettePrefs.seed = Math.max(0, Math.min(2147483647, Math.trunc(Number(paletteSeedInput.value) || 0)));
+  paletteSeedInput.value = palettePrefs.seed;
+  savePalettePrefs();
+  if (palettePrefs.enabled && palettePrefs.source === 'photo') refreshPalette();
+  else syncExportPalette();
+};
+paletteSourceInput.onchange = () => {
+  palettePrefs.source = paletteSourceInput.value;
+  paletteBaseRow.hidden = palettePrefs.source !== 'custom';
+  paletteSeedRow.hidden = palettePrefs.source === 'custom';
+  savePalettePrefs();
+  refreshPalette();
+};
+paletteCountInput.onchange = () => {
+  palettePrefs.count = [8, 16, 24].includes(+paletteCountInput.value) ? +paletteCountInput.value : 8;
+  savePalettePrefs();
+  if (palettePrefs.enabled) refreshPalette();
+};
+paletteBaseInput.onchange = () => {
+  palettePrefs.baseColor = paletteBaseInput.value;
+  savePalettePrefs();
+  if (palettePrefs.enabled && palettePrefs.source === 'custom') refreshPalette();
+};
+window.addEventListener('truescene:status', ({ detail }) => {
+  if (detail.task === 'open' && detail.state === 'busy') {
+    paletteImageLoading = true;
+    paletteRevision++;
+    if (palettePrefs.source === 'photo') showPalette(null);
+  } else if (detail.task === 'open' && detail.state !== 'busy') {
+    paletteImageLoading = false;
+    if (detail.state === 'done' && palettePrefs.enabled) refreshPalette();
+  }
+});
 // Curves panel goes right after Color Grading
 const curvesPanel = document.createElement('details'); curvesPanel.innerHTML = '<summary><img src="icons/monosource/curves.svg" class="tint details_icon"><span>Curves</span></summary>';
 box['Color Grading'].parentNode.after(curvesPanel);
@@ -331,6 +601,10 @@ box['Motion blur'].insertAdjacentHTML('afterbegin', `<label class="row"><span>Mo
   <option value="0">Linear</option><option value="1">Radial</option><option value="2">Zoom</option><option value="3">Spin</option></select></label>`);
 document.getElementById('mbMode').onchange = e => send({ mbMode: +e.target.value });
 controls.mbMode = { set: v => { document.getElementById('mbMode').value = v; }, def: 0 };
+box['Motion blur'].insertAdjacentHTML('afterbegin', `<label class="row"><span>Blur area</span><select id="mbMaskMode">
+  <option value="0">Default - All</option><option value="1">Background</option><option value="2">Subject</option></select></label>`);
+document.getElementById('mbMaskMode').onchange = e => send({ mbMaskMode: +e.target.value });
+controls.mbMaskMode = { set: v => { document.getElementById('mbMaskMode').value = String(v ?? 0); }, def: 0 };
 document.getElementById('lensShow').onchange = e => send({ lensShow: e.target.checked });
 document.getElementById('view').addEventListener('click', e => {
   if (tool !== 'lens') return; const r = e.target.getBoundingClientRect();
@@ -376,6 +650,11 @@ ex.innerHTML = `<summary>Export</summary>
         <label class="row"><span>Color space</span><select id="exSpace"><option value="srgb">sRGB</option><option value="display-p3">Display P3</option>
           <option value="adobe-rgb">Adobe RGB (1998)</option><option value="prophoto">ProPhoto RGB</option><option value="colormatch">ColorMatch RGB</option>
           <option value="cmyk">CMYK (JPG only)</option></select></label>
+        <label class="row"><span>Palette style</span><select id="exPaletteStyle"><option value="strip">Strip</option><option value="square">Squares</option><option value="circle">Circles</option></select></label>
+        <label class="row" id="exPaletteOrientationRow"><span>Palette layout</span><select id="exPaletteOrientation"><option value="horizontal">Horizontal</option><option value="vertical">Vertical</option></select></label>
+        <label class="row"><span>Palette position</span><select id="exPalettePosition">${['top-left','top','top-right','left','center','right','bottom-left','bottom-center','bottom-right']
+          .map(p => `<option ${p === 'bottom-center' ? 'selected' : ''}>${p}</option>`).join('')}</select></label>
+        <label class="row"><span>Color palette</span><button type="button" id="exPaletteExport" disabled>Export</button></label>
         <label class="row"><span>Auto-save</span><input id="exInto" type="checkbox"></label>
         <label class="row"><span>Folder</span><input id="exDir" type="text" placeholder="Documents\VJDY Official\Truescene\Exported"></label>
       </section>
@@ -399,7 +678,7 @@ ex.innerHTML = `<summary>Export</summary>
         <details name="captions" ${k ? '' : 'open'}><summary style="display:list-item!important;pointer-events:auto!important;cursor:pointer;padding:6px 0">${name}</summary>
         ${k === 'Date' ? '<label class="row"><span>Show date</span><input id="exDate" type="checkbox"></label>'
           : `<label class="row"><span>Text</span><input id="${k ? 'exSub' : 'exText'}" type="text" placeholder="${k ? 'Subtitle' : '© Your name'}"></label>`}
-        <label class="row"><span>Font</span><input id="ex${k}Font" type="text" value="system-ui"></label>
+        <label class="row"><span>Font</span><input id="ex${k}Font" type="text" value="system-ui"><button type="button" role="font" data-font-target="ex${k}Font">Select</button></label>
         <label class="row"><span>Size %</span><input id="ex${k}Size" type="number" min="0.5" max="15" step="0.1" value="${size}"></label>
         <label class="row"><span>Color</span><input id="ex${k}Color" type="color" value="#ffffff"></label>
         <label class="row"><span>Weight</span><select id="ex${k}Weight">${[100, 300, 400, 500, 600, 700, 900].map(w => `<option ${w === (k ? 400 : 600) ? 'selected' : ''}>${w}</option>`).join('')}</select></label>
@@ -423,7 +702,38 @@ ex.innerHTML = `<summary>Export</summary>
   </div>`;
 document.getElementById('panels').append(ex);
 const $ = id => document.getElementById(id), pv = $('exPreview');
+paletteExportButton = $('exPaletteExport');
+paletteExportButton.disabled = !currentPalette || !palettePrefs.enabled;
+paletteExportButton.onclick = async () => {
+  if (!currentPalette || !palettePrefs.enabled) return;
+  const source = (window.lastFile?.name || $('mName').textContent || 'image').replace(/\.[^.]+$/, '');
+  const text = JSON.stringify({ source, paletteSource: palettePrefs.source, baseColor: palettePrefs.source === 'custom' ? palettePrefs.baseColor : undefined,
+    count: palettePrefs.count, seed: palettePrefs.source === 'photo' ? palettePrefs.seed : undefined, swatches: currentPalette }, null, 2);
+  try {
+    const ipc = window.require?.('electron')?.ipcRenderer;
+    if (ipc) {
+      const saved = await ipc.invoke('truescene:export-palette', { name: `${source}_palette.json`, text });
+      notify('palette', saved ? 'done' : 'canceled', saved ? 'Color palette exported' : 'Palette export canceled');
+    } else {
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+      link.download = `${source}_palette.json`;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+      notify('palette', 'done', 'Color palette exported');
+    }
+  } catch (error) {
+    console.error('Color palette export failed:', error);
+    notify('palette', 'error', `Color palette export failed: ${error.message}`);
+  }
+};
 const updatePreview = () => ex.open && exports.preview(pv).catch(() => {});
+refreshExportPreview = updatePreview;
+syncExportPalette();
+$('exPaletteStyle').onchange = () => {
+  $('exPaletteOrientationRow').hidden = $('exPaletteStyle').value !== 'strip';
+  ex.dispatchEvent(new Event('change'));
+};
 $('exSliders').append(slider('Logo size', .03, .5, .15, v => { exports.size(v); updatePreview(); }),
   slider('Logo opacity', .1, 1, .85, v => { exports.opacity(v); updatePreview(); }));
 // update while typing or picking a color
@@ -431,13 +741,34 @@ ex.addEventListener('input', e => e.target.matches('[type=text], [type=number], 
 const textStyle = k => ({ font: $(`ex${k}Font`).value.trim() || 'system-ui', size: Math.min(15, Math.max(.5, +$(`ex${k}Size`).value || 2)) / 100,
   color: $(`ex${k}Color`).value, weight: $(`ex${k}Weight`).value, italic: $(`ex${k}Italic`).checked,
   spacing: Math.min(1, Math.max(-.1, (+$(`ex${k}Letter`).value || 0) / 100)), line: Math.min(3, Math.max(.8, +$(`ex${k}Line`).value || 1.3)) });
+ex.querySelectorAll('[role="font"]').forEach(button => {
+  button.onclick = async () => {
+    try {
+      const font = await pickFont();
+      if (!font) return;
+      $(button.dataset.fontTarget).value = font[0];
+      const prefix = button.dataset.fontTarget.replace(/Font$/, '');
+      $(`${prefix}Weight`).value = String(font[3] || 400);
+      $(`${prefix}Italic`).checked = !!Number(font[2]);
+      ex.dispatchEvent(new Event('change'));
+    } catch (error) {
+      console.error('Font picker failed:', error);
+      notify('app', 'error', `Font picker failed: ${error.message}`);
+    }
+  };
+});
 ex.addEventListener('change', () => {
+  $('exPaletteOrientationRow').hidden = $('exPaletteStyle').value !== 'strip';
   exports.resolution(+$('exW').value || 0, +$('exH').value || 0).crop($('exCrop').checked)
     .metadata($('exMeta').checked).watermark($('exWm').checked).position($('exPos').value)
     .text($('exText').value).date($('exDate').checked).format($('exFmt').value).colorspace($('exSpace').value)
     .textstyle({ title: textStyle(''), sub: { ...textStyle('Sub'), text: $('exSub').value }, dateStyle: textStyle('Date'),
       pad: Math.min(20, Math.max(0, +$('exPad').value || 0)) / 100, tint: $('exTint').checked ? $('exTintColor').value : null,
-      stretch: Math.min(2, Math.max(.5, (+$('exWidth').value || 100) / 100)), shadow: $('exShadow').checked }).exportintoDirectory($('exInto').checked).exportDirectory($('exDir').value.trim());
+      stretch: Math.min(2, Math.max(.5, (+$('exWidth').value || 100) / 100)), shadow: $('exShadow').checked })
+    .exportintoDirectory($('exInto').checked).exportDirectory($('exDir').value.trim())
+    .palette({ enabled: palettePrefs.enabled, swatches: currentPalette || [], style: $('exPaletteStyle').value,
+      orientation: $('exPaletteOrientation').value, position: $('exPalettePosition').value, seed: palettePrefs.seed,
+      count: palettePrefs.count, source: palettePrefs.source, baseColor: palettePrefs.baseColor });
   updatePreview();
 });
 // watermark logo: preview, Open, Remove (remembered between launches)
@@ -500,16 +831,53 @@ import('./truescene-library.js').then(lib => {
   }
   window.applyEdits = applyState;
   window.openImage = async src => { // a File, or a path on disk: openImage('C:\\Photos\\IMG_0001.CR3')
+    const fs = require('fs');
+    if (!src || (typeof src === 'string' && !fs.existsSync(src))) {
+      notify('open', 'error', `The file you try to open doesn't exist.`)
+      return;
+    }
     const f = typeof src === 'string' ? await lib.fileFromPath(src) : src;
+    const generation = ++imageGeneration;
+    setEditorEnabled(false);
+    window.dispatchEvent(new CustomEvent('truescene:file', { detail: { open: false } }));
     notify('open', 'busy', `Opening ${f.name}…`);
     try {
     current = null; window.currentImageName = null; exports.source(f); if (!(await loadImageFile(f))) throw new Error('could not decode the file');
     current = f.name; window.currentImageName = f.name; applyState((await lib.loadEdits(f.name))?.params || {});
-    localStorage.setItem("SRC_PREVIOUS", src);
-    window.SRC_THISONE = src;
+    if (generation !== imageGeneration) return false;
+    window.lastFile = f; setEditorEnabled(true);
+    window.dispatchEvent(new CustomEvent('truescene:file', { detail: { open: true, file: f } }));
+    const filePath = typeof src === 'string' ? src : src.path || null;
+    if (filePath) localStorage.setItem("SRC_PREVIOUS", filePath);
+    else localStorage.removeItem("SRC_PREVIOUS");
+    window.SRC_THISONE = filePath || f;
     notify('open', 'done', `Loaded ${f.name}`);
     return true;
-    } catch (err) { notify('open', 'error', `Cannot open ${f.name}: ${err.message}`); return false; }
+    } catch (err) { if (generation === imageGeneration) notify('open', 'error', `Cannot open ${f.name}: ${err.message}`); return false; }
+  };
+  window.openFile = window.openImage;
+  window.unloadFile = async () => {
+    if (!current) return false;
+    clearTimeout(saveTimer);
+    await lib.saveEdits(current, state);
+    ++imageGeneration;
+    current = null; window.currentImageName = null; window.lastFile = null; window.SRC_THISONE = null;
+    previewDimensions = null;
+    viewCanvas.style.width = ''; viewCanvas.style.height = '';
+    beforeCanvas.width = 1; beforeCanvas.height = 1;
+    worker.postMessage({ type: 'reset' });
+    worker.postMessage({ type: 'clear' });
+    for (const [key, control] of Object.entries(controls)) control.set(control.def);
+    points.length = 0; picks.length = 0; depthPoints.length = 0; lensDepthPoints.length = 0;
+    showPoints(); showPicks(); showDepth(); showLensDepth(); loaders.forEach(loader => loader.load({}));
+    for (const key of Object.keys(state)) delete state[key];
+    exports.source(null);
+    window.dispatchEvent(new CustomEvent('truescene:file', { detail: { open: false } }));
+    document.body.dataset.rgb = ''; document.body.dataset.cmyk = '';
+    window.dispatchEvent(new CustomEvent('truescene:status', { detail: { task: 'open', state: 'closed' } }));
+    localStorage.removeItem('SRC_PREVIOUS');
+    notify('open', 'done', 'File closed');
+    return true;
   };
   window.rollback = async (steps = 1) => { const p = current && await lib.rollback(current, steps); if (p) applyState(p); };
 
@@ -577,8 +945,49 @@ import('./truescene-library.js').then(lib => {
 // Histogram + color space refresh after each render (debounced)
 let timer;
 worker.addEventListener('message', ({ data: m }) => {
-  if (m.type !== 'rendered') return; clearTimeout(timer);
-  timer = setTimeout(async () => { const { bitmap } = await snapshot(256); curveView.setHistogram(drawScopes(bitmap, $('hist'), $('vec'))); drawCIE(bitmap, $('cie'), $('cieSvg')); bitmap.close(); updatePreview(); }, 150);
+  if (m.type !== 'rendered' || document.body.dataset.fileOpen !== 'true') return;
+  clearTimeout(timer);
+  const revision = ++paletteRevision;
+  timer = setTimeout(async () => {
+    let bitmap;
+    try {
+      if (document.body.dataset.fileOpen !== 'true') return;
+      ({ bitmap } = await snapshot(256));
+      if (document.body.dataset.fileOpen !== 'true') { bitmap.close(); return; }
+      curveView.setHistogram(drawScopes(bitmap, $('hist'), $('vec')));
+      drawCIE(bitmap, $('cie'), $('cieSvg'));
+      if (palettePrefs.enabled && palettePrefs.source === 'photo' && revision === paletteRevision) {
+        try { showPalette(extractPalette(bitmap, palettePrefs.seed, palettePrefs.count)); }
+        catch (error) {
+          showPalette(null);
+          paletteStatus.textContent = 'Palette analysis failed.';
+          console.error('Color palette extraction failed:', error);
+          notify('palette', 'error', `Color palette extraction failed: ${error.message}`);
+        }
+      }
+      bitmap.close();
+      updatePreview();
+    } catch (error) {
+      bitmap?.close();
+      if (document.body.dataset.fileOpen === 'true') {
+        console.error('Rendered preview refresh failed:', error);
+        notify('app', 'error', `Preview refresh failed: ${error.message}`);
+      }
+    }
+  }, 150);
+});
+window.addEventListener('truescene:proof-change', async () => {
+  if (window.cieSpace !== 'auto' || document.body.dataset.fileOpen !== 'true') return;
+  let bitmap;
+  try {
+    ({ bitmap } = await snapshot(256));
+    if (document.body.dataset.fileOpen === 'true') drawCIE(bitmap, $('cie'), $('cieSvg'));
+  } catch (error) {
+    console.error('CIE proof synchronization failed:', error);
+    notify('app', 'error', `CIE proof synchronization failed: ${error.message}`);
+  } finally {
+    bitmap?.close();
+  }
 });
 
 // Menu commands, settings, export dialog and monitors
@@ -603,13 +1012,32 @@ const { depthView } = await import('./truescene-depthview.js');
 const dv = depthView(box['Depth of field'], worker, snapshot);
 const dofVal = key => +document.querySelector(`[data-layout="${key}"]`).value;
 worker.addEventListener('message', ({ data: m }) => {
-  if (m.type !== 'rendered') return;
+  if (m.type !== 'rendered' || document.body.dataset.fileOpen !== 'true') return;
   dv.range(dofVal('Near'), dofVal('Far')); dv.request();
 });
 
 // ---- Canvas Zoom and Pan ----
 const viewEl = document.getElementById('view');
 const viewport = document.getElementById('viewport');
+let comparisonTransitioning = false, comparisonFrame = 0;
+const syncDividerTransition = () => {
+  updateBeforeAfterSplit();
+  if (comparisonTransitioning) comparisonFrame = requestAnimationFrame(syncDividerTransition);
+};
+viewEl.addEventListener('transitionrun', event => {
+  if (event.propertyName !== 'transform') return;
+  comparisonTransitioning = true;
+  cancelAnimationFrame(comparisonFrame);
+  comparisonFrame = requestAnimationFrame(syncDividerTransition);
+});
+const finishComparisonTransition = event => {
+  if (event.propertyName !== 'transform') return;
+  comparisonTransitioning = false;
+  cancelAnimationFrame(comparisonFrame);
+  updateBeforeAfterSplit();
+};
+viewEl.addEventListener('transitionend', finishComparisonTransition);
+viewEl.addEventListener('transitioncancel', finishComparisonTransition);
 
 const zoomRange = document.getElementById('zoomRange');
 const zoomValue = document.getElementById('zoomValue');
@@ -638,9 +1066,13 @@ function updateZoom() {
   viewEl.style.setProperty('--zoom', zoom);
   viewEl.style.setProperty('--pan-x', `${panX}px`);
   viewEl.style.setProperty('--pan-y', `${panY}px`);
+  viewport.style.setProperty('--zoom', zoom);
+  viewport.style.setProperty('--pan-x', `${panX}px`);
+  viewport.style.setProperty('--pan-y', `${panY}px`);
 
   zoomRange.value = Math.round(zoom * 100);
   zoomValue.textContent = `${Math.round(zoom * 100)}%`;
+  window.updateBeforeAfterSplit?.();
   requestAnimationFrame(drawNav);
   window.dispatchEvent(new Event('truescene:view'));
 }
@@ -670,14 +1102,22 @@ function navMove(e) {
 }
 viewEl.addEventListener('transitionend', drawNav);
 // no CSS transition while dragging, so positions are read correctly
-nav.onpointerdown = e => { viewEl.style.transition = 'none'; nav.setPointerCapture(e.pointerId); navMove(e); };
-nav.onpointerup = nav.onpointercancel = () => { viewEl.style.transition = ''; };
+nav.onpointerdown = e => { viewport.style.setProperty('--view-transition', 'none'); nav.setPointerCapture(e.pointerId); navMove(e); };
+nav.onpointerup = nav.onpointercancel = () => { viewport.style.removeProperty('--view-transition'); };
 nav.onpointermove = navMove;
 worker.addEventListener('message', async ({ data: m }) => {
-  if (m.type !== 'rendered') return;
-  const { bitmap } = await snapshot(200);
-  thumb.width = bitmap.width; thumb.height = bitmap.height; thumb.dataset.ready = 1;
-  thumb.getContext('2d').drawImage(bitmap, 0, 0); bitmap.close(); drawNav();
+  if (m.type !== 'rendered' || document.body.dataset.fileOpen !== 'true') return;
+  let bitmap;
+  try {
+    ({ bitmap } = await snapshot(200));
+    if (document.body.dataset.fileOpen !== 'true') { bitmap.close(); return; }
+    thumb.width = bitmap.width; thumb.height = bitmap.height; thumb.dataset.ready = 1;
+    thumb.getContext('2d').drawImage(bitmap, 0, 0); drawNav();
+  } catch (error) {
+    if (document.body.dataset.fileOpen === 'true') console.error('Navigation preview refresh failed:', error);
+  } finally {
+    bitmap?.close();
+  }
 });
 window.addEventListener('resize', drawNav);
 

@@ -157,6 +157,10 @@ function updateZoom() {
   viewEl.style.setProperty('--zoom', zoom);
   viewEl.style.setProperty('--pan-x', `${panX}px`);
   viewEl.style.setProperty('--pan-y', `${panY}px`);
+  viewport.style.setProperty('--zoom', zoom);
+  viewport.style.setProperty('--pan-x', `${panX}px`);
+  viewport.style.setProperty('--pan-y', `${panY}px`);
+  window.updateBeforeAfterSplit?.();
 
   zoomRange.value = Math.round(zoom * 100);
   zoomValue.textContent = `${Math.round(zoom * 100)}%`;

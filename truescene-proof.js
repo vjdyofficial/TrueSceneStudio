@@ -1,5 +1,6 @@
 // Color profile preview (soft proof) picker in the zoom bar
 const KEY = 'truescene.proof';
+const TYPE_KEY = 'truescene.displayType';
 // linear-light matrices: sRGB -> profile ("ignore profile") and profile -> sRGB ("vivid")
 const M = {
   p3: { name: 'Display P3', raw: [.8225, .1775, 0, .0332, .9668, 0, .0171, .0724, .9105], look: [1.2249, -.2247, 0, -.042, 1.0419, 0, -.0197, -.0786, 1.0979] },
@@ -21,25 +22,49 @@ export function start(worker) {
   document.getElementById('zoomBar').style.width = 'max-content'; // make room for the picker
   for (const [value, text] of [['', 'No proof'], ['srgb', 'sRGB'], ['adobe', 'Adobe RGB'], ['p3', 'Display P3'], ['prophoto', 'ProPhoto RGB']])
     select.add(new Option(text, value));
-  for (const [mode, title] of [['look', 'Vivid look'], ['raw', 'Profile ignored']]) {
-    const group = document.createElement('optgroup'); group.label = title;
-    for (const id in M) group.append(new Option(`${M[id].name} (${mode === 'look' ? 'vivid' : 'ignored'})`, `${mode}:${id}`));
-    select.append(group);
-  }
-  document.getElementById('zoomBar').append(select);
+  const display = document.createElement('select');
+  display.id = 'displayType'; display.title = 'Display type';
+  for (const [value, label] of [['default', 'Default'], ['vivid', 'Vivid'], ['ignored', 'Ignored']])
+    display.add(new Option(label, value));
+  const displayLabel = document.createElement('label');
+  displayLabel.style.cssText = 'display:flex;align-items:center;gap:4px;white-space:nowrap';
+  displayLabel.append('Display type', display);
+  document.getElementById('zoomBar').append(displayLabel, select);
   document.body.insertAdjacentHTML('beforeend', '<svg width="0" height="0" style="position:absolute"><filter id="proofFilter"></filter></svg>');
   const css = document.createElement('style'); document.head.append(css);
-  try { select.value = localStorage.getItem(KEY) || ''; } catch {}
+  let savedProfile = '', savedDisplay = '';
+  try {
+    savedProfile = localStorage.getItem(KEY) || '';
+    savedDisplay = localStorage.getItem(TYPE_KEY) || '';
+  } catch {}
+  if (savedProfile.startsWith('look:')) {
+    if (!savedDisplay) savedDisplay = 'vivid';
+    savedProfile = savedProfile.slice(5);
+  } else if (savedProfile.startsWith('raw:')) {
+    if (!savedDisplay) savedDisplay = 'ignored';
+    savedProfile = savedProfile.slice(4);
+  }
+  select.value = savedProfile;
   if (select.selectedIndex < 0) select.value = '';
+  display.value = savedDisplay || 'default';
+  if (display.selectedIndex < 0) display.value = 'default';
 
   const apply = () => {
-    const sim = select.value.includes(':'), proof = !sim && !!select.value;
-    if (sim) document.getElementById('proofFilter').innerHTML = filter(select.value.split(':'));
-    css.textContent = sim ? '#view, #view ~ canvas { filter: url(#proofFilter); }' : '';
+    const mode = display.value === 'vivid' ? 'look' : display.value === 'ignored' ? 'raw' : null;
+    const profile = select.value.includes(':') ? select.value.split(':')[1] : select.value || 'p3';
+    const sim = !!mode, proof = !sim && !!select.value;
+    if (sim) document.getElementById('proofFilter').innerHTML = filter([mode, M[profile] ? profile : 'p3']);
+    css.textContent = sim ? '#view, #view ~ canvas, #before { filter: url(#proofFilter); }' : '';
     worker.postMessage({ type: 'softProof', enabled: proof, profile: proof ? select.value : 'srgb' });
     try { localStorage.setItem(KEY, select.value); } catch {}
+    try { localStorage.setItem(TYPE_KEY, display.value); } catch {}
+    window.dispatchEvent(new Event('truescene:proof-change'));
   };
-  select.onchange = () => { apply(); window.notify?.('render', 'done', select.value ? `Proofing ${select.selectedOptions[0].text}` : 'Proof off'); };
+  select.onchange = () => {
+    apply(); window.notify?.('render', 'done', select.value ? `Display: ${display.selectedOptions[0].text}` : 'Display: Default');
+  };
+  display.onchange = () => { apply(); window.notify?.('render', 'done', `Display: ${display.selectedOptions[0].text}`); };
   if (select.value) apply();
+  else if (display.value !== 'default') apply();
   window.app.proof = (profile = '') => { select.value = profile; select.onchange(); };
 }

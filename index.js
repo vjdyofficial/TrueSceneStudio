@@ -70,6 +70,10 @@ ipcRenderer.on("removeprevious", (event) => {
   localStorage.clear("SRC_PREVIOUS");
 });
 
+ipcRenderer.on("closefile", (event) => {
+  app.unloadFile();
+});
+
 ipcRenderer.on("queueToExport", (event) => {
   window.addtoQueue([window.SRC_THISONE]);
   alert("Photo was added to queue export.");
@@ -82,7 +86,13 @@ ipcRenderer.on("cube", (event, filePath) => {
 
 const scopeObserver = new MutationObserver((records) => {
   try {
-    const vector = JSON.parse(document.body.dataset.vector);
+    const rgb = document.body.dataset.rgb ? JSON.parse(document.body.dataset.rgb) : null;
+    const cmyk = document.body.dataset.cmyk ? JSON.parse(document.body.dataset.cmyk) : null;
+    document.dispatchEvent(new CustomEvent("truescene:average-color", { detail: { rgb, cmyk } }));
+    const vectorText = document.body.dataset.vector;
+    if (!vectorText || vectorText === "undefined") return;
+    const vector = JSON.parse(vectorText);
+    if (!vector || typeof vector !== "object") return;
     const status = document.body.dataset.status;
 
     document.dispatchEvent(
@@ -107,7 +117,7 @@ const scopeObserver = new MutationObserver((records) => {
 
 scopeObserver.observe(document.body, {
   attributes: true,
-  attributeFilter: ["data-vector", "data-status"],
+  attributeFilter: ["data-vector", "data-status", "data-rgb", "data-cmyk"],
 });
 
 let activeInput = null;

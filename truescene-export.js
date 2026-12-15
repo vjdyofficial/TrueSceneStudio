@@ -4,9 +4,14 @@ export function connect(w) { worker = w; }
 
 // Rendered photo from the worker as { bitmap, fullW, fullH }; size = longest side (omit for full size)
 export function snapshot(size) {
-  return new Promise(resolve => {
+  return new Promise((resolve, reject) => {
     const id = ++seq, onMsg = ({ data: m }) => {
-      if (m.type === 'snapshot' && m.id === id) { worker.removeEventListener('message', onMsg); resolve(m); } };
+      if (m.type === 'snapshot' && m.id === id) {
+        worker.removeEventListener('message', onMsg);
+        if (m.error) reject(new Error(m.error));
+        else resolve(m);
+      }
+    };
     worker.addEventListener('message', onMsg); worker.postMessage({ type: 'snapshot', id, size });
   });
 }
@@ -16,6 +21,58 @@ function layout(sw, sh, o) { // fit inside w×h, or fill and crop the center whe
   if (!o.crop) { const k = Math.min(o.w / sw, o.h / sh); return { w: Math.round(sw * k), h: Math.round(sh * k), sx: 0, sy: 0, sW: sw, sH: sh }; }
   const k = Math.max(o.w / sw, o.h / sh), sW = o.w / k, sH = o.h / k;
   return { w: Math.round(o.w), h: Math.round(o.h), sx: (sw - sW) / 2, sy: (sh - sH) / 2, sW, sH };
+}
+function drawPalette(g, L, pad, palette) {
+  const swatches = palette?.enabled ? palette.swatches?.filter(swatch => /^#[\da-f]{6}$/i.test(swatch.hex)) : null;
+  if (!swatches?.length) return;
+  const style = ['square', 'circle'].includes(palette.style) ? palette.style : 'strip';
+  const horizontal = palette.orientation !== 'vertical', short = Math.min(L.w, L.h);
+  if (style !== 'strip') {
+    const gap = Math.min(3, Math.max(1, short * 0.008));
+    const maxCell = Math.min(32, short * 0.075);
+    const cell = Math.max(2, Math.min(maxCell, ((horizontal ? L.w : L.h) * 0.82 - gap * (swatches.length - 1)) / swatches.length));
+    const length = cell * swatches.length + gap * (swatches.length - 1);
+    const width = horizontal ? length : cell, height = horizontal ? cell : length;
+    const margin = Math.min(short * (pad ?? 0.03), Math.max(0, (short - Math.max(width, height)) / 2));
+    const position = palette.position || 'bottom-center';
+    const x = position.includes('left') ? margin : position.includes('right') ? L.w - width - margin : (L.w - width) / 2;
+    const y = position.includes('top') ? margin : position.includes('bottom') ? L.h - height - margin : (L.h - height) / 2;
+    g.save();
+    g.fillStyle = 'rgba(0,0,0,.7)'; g.shadowColor = 'rgba(0,0,0,.55)'; g.shadowBlur = Math.max(2, cell * 0.12);
+    g.fillRect(x - gap, y - gap, width + gap * 2, height + gap * 2);
+    g.shadowBlur = 0;
+    swatches.forEach((swatch, i) => {
+      const sx = horizontal ? x + i * (cell + gap) : x;
+      const sy = horizontal ? y : y + i * (cell + gap);
+      g.fillStyle = swatch.hex;
+      if (style === 'circle') {
+        g.beginPath(); g.arc(sx + cell / 2, sy + cell / 2, cell / 2, 0, Math.PI * 2); g.fill();
+      } else g.fillRect(sx, sy, cell, cell);
+    });
+    g.restore();
+    return;
+  }
+  const thickness = Math.min(short, Math.max(1, Math.min(64, short * 0.055)));
+  const span = Math.min(horizontal ? L.w : L.h, 640) * 0.38;
+  const width = horizontal ? span : thickness, height = horizontal ? thickness : span;
+  const margin = Math.min(short * (pad ?? 0.03), Math.max(0, (short - Math.max(width, height)) / 2));
+  const position = palette.position || 'bottom-center';
+  const x = position.includes('left') ? margin : position.includes('right') ? L.w - width - margin : (L.w - width) / 2;
+  const y = position.includes('top') ? margin : position.includes('bottom') ? L.h - height - margin : (L.h - height) / 2;
+  const stripLength = horizontal ? width : height;
+  const gap = Math.min(2, thickness * 0.035, stripLength / (swatches.length * 2));
+  const cell = (stripLength - gap * (swatches.length - 1)) / swatches.length;
+  g.save();
+  g.globalAlpha = 0.96;
+  g.shadowColor = 'rgba(0,0,0,.55)'; g.shadowBlur = Math.max(2, thickness * 0.12);
+  g.fillStyle = 'rgba(0,0,0,.7)'; g.fillRect(x - 2, y - 2, width + 4, height + 4);
+  g.shadowBlur = 0;
+  swatches.forEach((swatch, i) => {
+    g.fillStyle = swatch.hex;
+    if (horizontal) g.fillRect(x + i * (cell + gap), y, cell, height);
+    else g.fillRect(x, y + i * (cell + gap), width, cell);
+  });
+  g.restore();
 }
 function compose(bmp, L, o) {
   const c = new OffscreenCanvas(L.w, L.h), g = c.getContext('2d');
@@ -55,6 +112,7 @@ function compose(bmp, L, o) {
       ty += l.fs * l.lh;
     }
   }
+  drawPalette(g, L, o.pad, o.palette);
   return c;
 }
 
@@ -77,7 +135,7 @@ async function withMetadata(blob) {
 }
 
 export const exports = {
-  o: { w: 0, h: 0, crop: false, watermark: false, pos: 'bottom-right', size: .15, opacity: .85, metadata: true, type: 'image/jpeg', quality: .95, text: '', date: false, color: '#ffffff', space: 'srgb', textSize: .03, font: 'system-ui', intoDir: false, dir: '' },
+  o: { w: 0, h: 0, crop: false, watermark: false, pos: 'bottom-right', size: .15, opacity: .85, metadata: true, type: 'image/jpeg', quality: .95, text: '', date: false, color: '#ffffff', space: 'srgb', textSize: .03, font: 'system-ui', intoDir: false, dir: '', palette: { enabled: false, swatches: [], orientation: 'horizontal', position: 'bottom-center' } },
   source(file) { source = file; return this; },
   resolution(w, h) { this.o.w = w; this.o.h = h; return this; },   // 0, 0 = original size
   crop(on = true) { this.o.crop = on; return this; },
@@ -96,6 +154,7 @@ export const exports = {
   exportDirectory(dir = '') { this.o.dir = dir; return this; },          // missing/empty = Documents/VJDY Official/Truescene/Exported
   textcolor(c) { this.o.color = c; return this; },
   colorspace(s = 'srgb') { this.o.space = s; return this; }, // srgb, display-p3, adobe-rgb, prophoto, colormatch, cmyk
+  palette(config = {}) { this.o.palette = { ...this.o.palette, ...config, swatches: [...(config.swatches || [])] }; return this; },
   metadata(keep = true) { this.o.metadata = keep; return this; },
   format(type = 'image/jpeg', quality = .95) { this.o.type = type; this.o.quality = quality; return this; },
 

@@ -398,6 +398,60 @@ h4 {
   align-items: center;
   justify-content: center;
   overflow: hidden;
+  --view-transition: transform 0.2s linear;
+}
+
+#viewport[data-cropping="true"] > #overlay,
+#viewport[data-cropping="true"] > #before,
+#viewport[data-cropping="true"] > #compareDivider {
+  visibility: hidden !important;
+}
+
+#viewport > #before {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  z-index: 3;
+  transform: translate3d(var(--pan-x, 0px), var(--pan-y, 0px), 0) translate(-50%, -50%) scale(var(--zoom, 1));
+  transform-origin: center;
+  clip-path: inset(0 calc(100% - var(--before-after, 50%)) 0 0);
+  object-fit: contain;
+  pointer-events: none;
+  image-rendering: var(--truescene-image-rendering, auto);
+}
+
+#compareDivider {
+  position: absolute;
+  z-index: 5;
+  top: 0;
+  bottom: 0;
+  width: 3px;
+  padding: 0;
+  border: 0;
+  background: #fff;
+  box-shadow: 0 0 4px #000;
+  transform: translateX(-50%);
+  cursor: ew-resize;
+  touch-action: none;
+}
+
+#compareDivider::after {
+  content: "";
+  position: absolute;
+  width: 16px;
+  height: 32px;
+  left: -7px;
+  top: calc(50% - 16px);
+  border: 1px solid #fff;
+  border-radius: 8px;
+  background: #222b;
+}
+
+[data-file-open="false"] #tools,
+[data-file-open="false"] #panels {
+  opacity: 0.45;
+  pointer-events: none;
+  user-select: none;
 }
 
 #view {
@@ -413,7 +467,12 @@ h4 {
     scale(var(--zoom, 1));
   user-select: none;
   touch-action: none;
-  transition: transform 0.2s linear;
+  transition: var(--view-transition);
+  image-rendering: var(--truescene-image-rendering, auto);
+}
+
+#before {
+  transition: var(--view-transition);
 }
 
 #zoomBar {
@@ -443,17 +502,23 @@ h4 {
 
   button {
     display: flex;
-    height: 32px;
     align-items: center;
     justify-content: center;
     line-height: 0em;
     border: none;
-    background: none;
     font-weight: bold;
+    border-radius: 0px;
+    padding: 12px 8px;
+    background: var(--panel);
+    border: 1.5px solid var(--line);
 
     img {
       width: 16px;
     }
+  }
+
+  button:hover {
+    background: color-mix(in srgb, var(--text) 20%, transparent)
   }
 
   select {
@@ -468,6 +533,23 @@ h4 {
 
 #zoomRange {
   width: 110px;
+}
+
+#compareControl {
+  display: none;
+}
+
+#compareRange {
+  width: 100%;
+}
+
+#displayType {
+  min-width: 100px !important;
+  width: 100px;
+}
+
+#zoomBar > label {
+  flex: none;
 }
 
 #zoomValue {
@@ -614,7 +696,7 @@ dialog {
 }
 
 @keyframes scaleUp {
-  from { scale: 0.8 }
+  from { scale: 0.95 }
   to { scale: 1 }
 }
 
@@ -1322,4 +1404,9 @@ label {
 .lut-manager #lutMgrAdd {
   width: 100%;
   margin-top: 6px;
+}
+
+[disabled] {
+  opacity: 0.5;
+  cursor: not-allowed;
 }

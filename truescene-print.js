@@ -1,5 +1,6 @@
 // Print to PDF: page size, orientation, margin and photo fit (saved in localStorage)
 import { exports } from './truescene-export.js';
+import { pickFont } from './truescene-font.js';
 const KEY = 'truescene.print';
 const PAGES = {
   '4 × 6 in': [101.6, 152.4], '8 × 13.5 in': [203.2, 342.9],
@@ -13,7 +14,7 @@ export function start({ dialog, show }) {
     polaroidSize: 6, polaroidFont: 'handwriting', polaroidWeight: 400, polaroidItalic: false, copies: 1 };
   try { Object.assign(P, JSON.parse(localStorage.getItem(KEY))); } catch {}
   P.polaroidSize = Math.min(15, Math.max(2, +P.polaroidSize || 6));
-  P.polaroidFont = ['handwriting', 'serif', 'sans-serif', 'monospace'].includes(P.polaroidFont) ? P.polaroidFont : 'handwriting';
+  P.polaroidFont = ({ handwriting: 'Segoe Print', serif: 'Georgia', 'sans-serif': 'Arial', monospace: 'Courier New' })[P.polaroidFont] || P.polaroidFont || 'Segoe Print';
   P.polaroidWeight = [300, 400, 600, 700].includes(+P.polaroidWeight) ? +P.polaroidWeight : 400;
   P.polaroidItalic = !!P.polaroidItalic;
   P.copies = Math.min(6, Math.max(1, Math.round(+P.copies || 1)));
@@ -26,7 +27,7 @@ export function start({ dialog, show }) {
     ${pick('design', 'Design', [['default', 'Default'], ['polaroid', 'Polaroid'], ['filmstrip', 'Filmstrip']])}
     <div id="polaroidOptions">
       ${pick('polaroidSize', 'Caption size (mm)', [[2,'2'],[3,'3'],[4,'4'],[5,'5'],[6,'6'],[7,'7'],[8,'8'],[9,'9'],[10,'10'],[12,'12'],[15,'15']])}
-      ${pick('polaroidFont', 'Caption style', [['handwriting','Handwriting'],['serif','Serif'],['sans-serif','Sans serif'],['monospace','Monospace']])}
+      <label class="row"><span>Caption font</span><input type="text" data-k="polaroidFont"><button type="button" role="font" data-font-target="polaroidFont">Select</button></label>
       ${pick('polaroidWeight', 'Caption weight', [[300,'Light'],[400,'Regular'],[600,'Semi-bold'],[700,'Bold']])}
       <label>Italic<input type="checkbox" data-k="polaroidItalic"></label>
       ${pick('copies', 'Pieces per page', [[1,'1'],[2,'2'],[3,'3'],[4,'4'],[5,'5'],[6,'6']])}
@@ -46,10 +47,10 @@ export function start({ dialog, show }) {
     if (P.design === 'polaroid') {
       const name = (document.getElementById('mName')?.textContent || '').replace(/\.[^.]+$/, '');
       const safeName = name.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
-      const fonts = { handwriting: "'Segoe Print','Bradley Hand',cursive", serif: 'Georgia,serif',
-        'sans-serif': 'Arial,sans-serif', monospace: "'Courier New',monospace" };
+      const family = String(P.polaroidFont).replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/[\r\n]/g, ' ');
+      const font = `&quot;${family.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;')}&quot;,sans-serif`;
       return `<div style="${box};display:flex;flex-direction:column;background:#fff;border:${u(.3)} solid #ccc;padding:${u(6)} ${u(6)} 0">${img}
-        <div style="flex:none;height:${u(24)};line-height:${u(24)};text-align:center;white-space:nowrap;overflow:hidden;color:#333;font-family:${fonts[P.polaroidFont]};font-size:${u(P.polaroidSize)};font-weight:${P.polaroidWeight};font-style:${P.polaroidItalic ? 'italic' : 'normal'}">${safeName}</div></div>`;
+        <div style="flex:none;height:${u(24)};line-height:${u(24)};text-align:center;white-space:nowrap;overflow:hidden;color:#333;font-family:${font};font-size:${u(P.polaroidSize)};font-weight:${P.polaroidWeight};font-style:${P.polaroidItalic ? 'italic' : 'normal'}">${safeName}</div></div>`;
     }
     if (P.design === 'filmstrip') {
       const holes = side => `<div style="position:absolute;left:0;right:0;${side}:${u(3)};height:${u(5)};background:repeating-linear-gradient(90deg,transparent 0 ${u(3)},#fff ${u(3)} ${u(7)},transparent ${u(7)} ${u(10)})"></div>`;
@@ -82,6 +83,23 @@ export function start({ dialog, show }) {
       preview();
     };
   });
+  d.querySelector('[role="font"]').onclick = async event => {
+    try {
+      const font = await pickFont();
+      if (!font) return;
+      P.polaroidFont = font[0];
+      P.polaroidWeight = [300, 400, 600, 700].includes(Number(font[3])) ? Number(font[3]) : 400;
+      P.polaroidItalic = !!Number(font[2]);
+      d.querySelector('[data-k="polaroidFont"]').value = P.polaroidFont;
+      d.querySelector('[data-k="polaroidWeight"]').value = P.polaroidWeight;
+      d.querySelector('[data-k="polaroidItalic"]').checked = P.polaroidItalic;
+      try { localStorage.setItem(KEY, JSON.stringify(P)); } catch {}
+      preview();
+    } catch (error) {
+      console.error('Font picker failed:', error);
+      notify('app', 'error', `Font picker failed: ${error.message}`);
+    }
+  };
 
   const printPage = async () => {
     if (!url) return;

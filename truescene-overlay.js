@@ -549,7 +549,7 @@ export function start({
       handle((ax + bx) / 2, (ay + by) / 2, '#fff');
     }
 
-    if (tool === 'lens' || (state?.lensShow && state?.lensOn)) {
+    if (tool === 'lens' || state?.lensShow) {
       const cx = x + (state?.lensX ?? 0.5) * w, cy = y + (state?.lensY ?? 0.5) * h;
       const size = state?.lensSize ?? 0.15, ratio = state?.lensRatio ?? 1.5;
       const angle = (state?.lensAngle ?? 0) * Math.PI / 180;
@@ -562,7 +562,8 @@ export function start({
           stroke('#f6c85f', 2); line(cx + ox - tx * length, cy + oy - ty * length, cx + ox + tx * length, cy + oy + ty * length);
         }
         ctx.setLineDash([]); handle(cx, cy, '#f6c85f');
-        handle(cx + nx * size * h, cy + ny * size * h, '#fff');
+        handle(cx + nx * size * h, cy + ny * size * h, '#f6c85f');
+        handle(cx + tx * 26, cy + ty * 26, '#f6c85f');
       } else {
         const rx = Math.max(8, size * ratio * h), ry = Math.max(8, size * h);
         ctx.save(); ctx.translate(cx, cy); ctx.rotate(angle);
@@ -571,14 +572,16 @@ export function start({
         ctx.setLineDash([]); ctx.restore();
         handle(cx, cy, '#f6c85f');
         handle(cx + Math.cos(angle) * rx, cy + Math.sin(angle) * rx, '#f6c85f');
-        handle(cx - Math.sin(angle) * ry, cy + Math.cos(angle) * ry, '#fff');
+        handle(cx - Math.sin(angle) * ry, cy + Math.cos(angle) * ry, '#f6c85f');
+        const rotationAngle = angle - Math.PI / 4;
+        handle(cx + Math.cos(rotationAngle) * (rx + 16), cy + Math.sin(rotationAngle) * (ry + 16), '#f6c85f');
       }
     }
 
     ctx.restore();
   }
 
-  let editDrag = null;
+  let editDrag = null, suppressLensClick = false;
   const norm = e => {
     const r = viewEl.getBoundingClientRect();
     return { x: Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)),
@@ -598,20 +601,32 @@ export function start({
       if (near > 14) return;
       editDrag = { type: near === da ? 'gradient-start' : near === db ? 'gradient-end' : 'gradient-move',
         start: p, a, b };
-    } else if (tool === 'lens') {
+    } else if (tool === 'lens' || state?.lensShow) {
       const cx = state.lensX ?? 0.5, cy = state.lensY ?? 0.5, size = state.lensSize ?? 0.15;
       const ratio = state.lensRatio ?? 1.5, angle = (state.lensAngle ?? 0) * Math.PI / 180;
       const center = { x: cx, y: cy };
       const linear = (state.lensMode ?? 1) < 0.5;
+      const rx = Math.max(8, size * ratio * r.height), ry = Math.max(8, size * r.height);
       const right = linear
         ? { x: cx + Math.sin(angle) * size * r.height / r.width, y: cy + Math.cos(angle) * size }
         : { x: cx + Math.cos(angle) * size * ratio * r.height / r.width, y: cy + Math.sin(angle) * size * ratio };
       const bottom = { x: cx - Math.sin(angle) * size * r.height / r.width, y: cy + Math.cos(angle) * size };
+      const rotation = linear
+        ? { x: cx + Math.cos(angle) * 26 / r.width, y: cy - Math.sin(angle) * 26 / r.height }
+        : { x: cx + Math.cos(angle - Math.PI / 4) * (rx + 16) / r.width,
+          y: cy + Math.sin(angle - Math.PI / 4) * (ry + 16) / r.height };
       const handles = [['lens-center', center], [linear ? 'lens-size' : 'lens-ratio', right],
-        ...linear ? [] : [['lens-size', bottom]]]
+        ...linear ? [] : [['lens-size', bottom]], ['lens-angle', rotation]]
         .map(([type, q]) => ({ type, d: distance(p, q, r) })).sort((a, b) => a.d - b.d);
       if (handles[0].d > 14) return;
       editDrag = { type: handles[0].type };
+      suppressLensClick = true;
+      if (editDrag.type === 'lens-angle') {
+        const dx = (p.x - cx) * r.width, dy = (p.y - cy) * r.height;
+        editDrag.startAngle = angle;
+        editDrag.startPointer = Math.atan2(linear ? -dy : dy, dx);
+        editDrag.angleSign = linear ? -1 : 1;
+      }
     } else return;
     e.stopPropagation(); e.preventDefault(); viewport.setPointerCapture(e.pointerId);
   }, true);
@@ -630,7 +645,16 @@ export function start({
       const bx = clamp(editDrag.b.x + dx), by = clamp(editDrag.b.y + dy);
       send({ gradX1: ax, gradY1: ay, gradX2: bx, gradY2: by });
     } else if (editDrag.type === 'lens-center') send({ lensX: p.x, lensY: p.y });
-    else {
+    else if (editDrag.type === 'lens-angle') {
+      const cx = state.lensX ?? 0.5, cy = state.lensY ?? 0.5;
+      const dx = (p.x - cx) * p.r.width, dy = (p.y - cy) * p.r.height;
+      const linear = (state.lensMode ?? 1) < 0.5;
+      const pointer = Math.atan2(linear ? -dy : dy, dx);
+      let delta = pointer - editDrag.startPointer;
+      delta = Math.atan2(Math.sin(delta), Math.cos(delta));
+      const degrees = (editDrag.startAngle + editDrag.angleSign * delta) * 180 / Math.PI;
+      send({ lensAngle: Math.max(-90, Math.min(90, degrees)) });
+    } else {
       const cx = state.lensX ?? 0.5, cy = state.lensY ?? 0.5;
       const angle = (state.lensAngle ?? 0) * Math.PI / 180;
       const dx = (p.x - cx) * p.r.width, dy = (p.y - cy) * p.r.height;
@@ -643,7 +667,16 @@ export function start({
     }
   }, true);
   for (const type of ['pointerup', 'pointercancel'])
-    viewport.addEventListener(type, () => { editDrag = null; }, true);
+    viewport.addEventListener(type, () => {
+      editDrag = null;
+      setTimeout(() => { suppressLensClick = false; }, 0);
+    }, true);
+  viewport.addEventListener('click', e => {
+    if (!suppressLensClick) return;
+    suppressLensClick = false;
+    e.stopPropagation();
+    e.preventDefault();
+  }, true);
 
   // ---- Grid panel ----
 

@@ -1,6 +1,6 @@
 // Duotone colors + presets dialog (localStorage list + .tsc files through IPC)
 const KEY = 'truescene.presets';
-const skip = /points|persp|crop|redEyes|^lens|^dof|^grad/i; // photo-specific edits stay with the photo
+const skip = /^(points|picks|perspX|perspY|perspZ|crop|redEyes|depthPoints|lensDepthPoints|lensX|lensY|mbX|mbY|gradX1|gradY1|gradX2|gradY2|dofShowMask|lensShow|maskShow|gradShowMask|subjectMaskShow)$/i;
 const duo = (duoShadow, duoHigh) => ({ duo: 1, duoShadow, duoHigh });
 const BUILTIN = { 'Default': { duo: 0, duoShadow: '#1b1f5e', duoHigh: '#ffd27a' },
   'Duotone: Sunset': duo('#2b1055', '#ffb36b'), 'Duotone: Cyanotype': duo('#0b2545', '#e8f4f8'),

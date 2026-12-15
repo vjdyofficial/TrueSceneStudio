@@ -9,10 +9,12 @@ let gl,
   img = null,
   imgFloat = false,
   maskTex = null,
+  subjectMaskTex = null,
   lutTex,
   lutN = 2,
   lutOn = false,
   hasMask = false,
+  hasSubjectMask = false,
   SRC = null,
   queue = Promise.resolve(),
   imgTex,
@@ -23,11 +25,12 @@ let gl,
   proofProfile = "srgb",
   proofRT = null,
   dirty = false;
-let S = 1,
+let S = 1, // working scale (1 = full quality)
   imgW = 0,
   imgH = 0,
   idleT = 0,
-  PREVIEW_MAX = 1600; // S = working scale (1 = full quality); PREVIEW_MAX = longest side while a control moves
+  PREVIEW_MAX = 1600,
+  MASK_PREVIEW_MAX = 800; // longest side while brush painting
 const D = {
   exposure: 0,
   contrast: 0,
@@ -66,6 +69,7 @@ const D = {
   mb: 0,
   mbOn: false,
   mbMode: 0,
+  mbMaskMode: 0,
   mbAngle: 0,
   mbSize: 0.5,
   mbX: 0.5,
@@ -80,6 +84,19 @@ const D = {
   maskSat: 0,
   maskTemp: 0,
   maskShow: false,
+  subjectMaskOn: false,
+  subjectNear: 0,
+  subjectFar: 1,
+  subjectSens: 0.5,
+  subjectMaskShow: false,
+  subjectExp: 0,
+  subjectCon: 0,
+  subjectSat: 0,
+  subjectTemp: 0,
+  backgroundExp: 0,
+  backgroundCon: 0,
+  backgroundSat: 0,
+  backgroundTemp: 0,
   gradMaskOn: false,
   gradInvert: false,
   gradShowMask: false,
@@ -310,6 +327,8 @@ const HEAD = `#version 300 es
 precision highp float;in vec2 v;out vec4 o;
 float luma(vec3 c){return dot(c,vec3(.2126,.7152,.0722));}
 `;
+const BEFORE = `uniform sampler2D uSrc;uniform vec4 uCrop;
+void main(){o=texture(uSrc,uCrop.xy+v*(1.-uCrop.zw));}`;
 // Color pass: everything that goes into a .cube export
 const COLOR = `uniform sampler2D uImg,uCurve;uniform vec4 uCrop;
 uniform float uExp,uCon,uHi,uSh,uWh,uBl,uBri,uTemp,uTint,uVib,uSat,uBlend,uBal;
@@ -385,12 +404,13 @@ void main(){float m=texture(uMask,v).r;vec2 e=abs(uGrow)*.015*vec2(uRes.y/uRes.x
   a=mix(a,uDp[i].z,1.-smoothstep(uDp[i].w*.6,uDp[i].w+1e-3,length(d)));}
  o=vec4(clamp((a-uNear)/max(uFar-uNear,.001),0.,1.),0,0,1);}`; // output: blur amount
 // Lens blur shapes -> blur amount (0 sharp, 1 full): 0 linear band, 1 ellipse, 2 point depth
-const LENS = `uniform vec2 uRes,uC;uniform float uMode,uSize,uTrans,uAng,uRatio;uniform vec4 uDp[8];
+const LENS = `uniform sampler2D uDepthMask;uniform vec2 uRes,uC;uniform float uMode,uSize,uTrans,uAng,uRatio,uUseDepth;uniform vec4 uDp[8];
 void main(){vec2 p=(v-uC)*vec2(uRes.x/uRes.y,1.);float c=cos(uAng),s=sin(uAng);p=vec2(c*p.x+s*p.y,-s*p.x+c*p.y);float a;
  if(uMode<.5) a=smoothstep(uSize,uSize+uTrans+1e-3,abs(p.y));
  else if(uMode<1.5) a=smoothstep(uSize,uSize+uTrans+1e-3,length(p*vec2(1./uRatio,1.)));
  else{float ws=625.,ds=625.;for(int i=0;i<8;i++){if(uDp[i].w<.5)continue;vec2 d=(v-uDp[i].xy)*vec2(uRes.x/uRes.y,1.);
   float w=1./(dot(d,d)+1e-4);w*=w;ws+=w;ds+=w*uDp[i].z;}a=ds/ws;}
+ if(uUseDepth>.5)a*=texture(uDepthMask,v).r;
  o=vec4(a,0,0,1);}`;
 // Depth of field: lens-style disc blur driven by a blur-amount texture.
 // Today the amount comes from the AI subject mask; later a depth map can feed the same uMask.
@@ -412,7 +432,7 @@ let brushTex = null, blankTex = null; // painted mask, and an empty 1x1 fallback
 const FX = `uniform sampler2D uSrc,uBlur,uBloomT,uHalT,uGlowT,uTexT,uDehT;uniform mat3 uH;uniform vec2 uRes;
 uniform float uSharp,uEdge,uStructure,uGlow,uTex,uGrain,uVig,uDehaze,uBloom,uHal,uHalGL,uHalDst,uHalShift,uCA,uCAFall,uCABal,uCAAna,uGrainSz,uVigSz,uVigFe,uDuo,uDuoBal,uDuoCon;uniform vec4 uRed[8];uniform sampler2D uDx;uniform float uPix,uDrama,uDramaCl,uDramaDe,uFog,uFogH,uFogPatch,uDxA,uDxMode,uDxAsp;uniform vec3 uDuoA,uDuoB;
 uniform vec3 uHalCol;uniform vec4 uSel[8],uSelA[8]; // sel: x,y,radius,active  adj: bright,contrast,sat,structure
-uniform sampler2D uBrush;uniform float uMbAmt,uMbMode,uMbAng,uMbSize,uRel,uRelSize,uRelWarm,uBrushOn,uMaskExp,uMaskCon,uMaskSat,uMaskTemp,uMaskShow,uGradOn,uGradInvert,uGradShow,uGradShape,uGradExp,uGradCon,uGradSat,uGradTemp;uniform vec2 uMbC,uRelC,uGradA,uGradB;
+uniform sampler2D uBrush,uMbMask,uSubjectMask;uniform float uMbAmt,uMbMode,uMbMaskMode,uMbSamples,uMbAng,uMbSize,uRel,uRelSize,uRelWarm,uBrushOn,uMaskExp,uMaskCon,uMaskSat,uMaskTemp,uMaskShow,uSubjectMaskOn,uSubjectMaskShow,uSubjectExp,uSubjectCon,uSubjectSat,uSubjectTemp,uBackgroundExp,uBackgroundCon,uBackgroundSat,uBackgroundTemp,uGradOn,uGradInvert,uGradShow,uGradShape,uGradExp,uGradCon,uGradSat,uGradTemp;uniform vec2 uMbC,uRelC,uGradA,uGradB;
 float hash(vec2 p){return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453);}
 float vnoise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
  return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+1.),f.x),f.y);}
@@ -440,13 +460,19 @@ void main(){
   vec2 ctr=(uv-uMbC)*asp,dir=normalize(ctr+vec2(1e-5,0.));
   vec2 lin=vec2(cos(uMbAng*3.14159/180.),sin(uMbAng*3.14159/180.));
   vec3 acc=c;float ws=1.;
-  for(int i=1;i<=8;i++){float t=float(i)/8.;vec2 sp=uv;
+  float taps=max(1.,uMbSamples);
+  for(int i=1;i<=8;i++){if(float(i)>taps)break;float t=float(i)/taps;vec2 sp=uv;
    if(uMbMode<.5) sp=uv+lin*t*uMbAmt*(.2+uMbSize)*.12;
    else if(uMbMode<1.5) sp=uv+dir*t*uMbAmt*(.2+uMbSize)*.12/asp;
    else if(uMbMode<2.5) sp=uv+ctr*t*uMbAmt*(.3+uMbSize*1.5)/asp;
    else {float a=t*uMbAmt*1.5;sp=uMbC+vec2(cos(a)*ctr.x-sin(a)*ctr.y,sin(a)*ctr.x+cos(a)*ctr.y)/asp;}
    float w=1.-t*.75;acc+=texture(uSrc,sp).rgb*w;ws+=w;}
-  c=acc/ws;}
+  vec3 blurred=acc/ws;
+  if(uMbMaskMode>.5){
+   float background=texture(uMbMask,uv).r;
+   float selected=uMbMaskMode<1.5?background:1.-background;
+   c=mix(c,blurred,selected);
+  }else c=blurred;}
  if(uRel!=0.){ // relight: a soft light around a movable center
   vec2 d=(uv-uRelC)*asp;float dist=length(d);
   float w=1.-smoothstep(uRelSize*.15,uRelSize,dist),core=exp(-dist*dist/max(uRelSize*uRelSize*.08,1e-4));
@@ -494,6 +520,15 @@ void main(){
   mc=mix(vec3(luma(mc)),mc,max(0.,1.+uGradSat));
   mc*=vec3(1.+uGradTemp*.25,1.,1.-uGradTemp*.25);
   c=mix(c,mc,grad);}
+ if(uSubjectMaskOn>.5){
+  float subject=1.-texture(uSubjectMask,uv).r;
+  vec3 sm=c*exp2(uSubjectExp*2.);sm=(sm-.5)*(1.+uSubjectCon)+.5;
+  sm=mix(vec3(luma(sm)),sm,max(0.,1.+uSubjectSat));sm*=vec3(1.+uSubjectTemp*.25,1.,1.-uSubjectTemp*.25);
+  vec3 bm=c*exp2(uBackgroundExp*2.);bm=(bm-.5)*(1.+uBackgroundCon)+.5;
+  bm=mix(vec3(luma(bm)),bm,max(0.,1.+uBackgroundSat));bm*=vec3(1.+uBackgroundTemp*.25,1.,1.-uBackgroundTemp*.25);
+  c=mix(c,bm,1.-subject);c=mix(c,sm,subject);
+  if(uSubjectMaskShow>.5)c=mix(c,vec3(.95,.45,.12),subject*.55);
+ }
  if(uMaskShow>.5) c=mix(c,vec3(.2,.6,1.),brush*.6);
  if(uGradShow>.5) c=mix(c,vec3(.2,.8,.45),grad*.6);
  c*=max(0.,1.+uVig*smoothstep(uVigSz,uVigSz+uVigFe+1e-3,length(r)*1.414));
@@ -722,6 +757,15 @@ async function captureBitmap(size) {
   if (owned) free(out);
   return createImageBitmap(data);
 }
+async function captureBeforeBitmap(size) {
+  const scale = size ? Math.min(1, size / Math.max(cv.width, cv.height)) : 1;
+  const w = Math.max(1, Math.round(cv.width * scale)), h = Math.max(1, Math.round(cv.height * scale));
+  const out = target(w, h, true);
+  draw(prog.before, out, { uSrc: imgTex }, { uCrop: cropCut });
+  const bitmap = await createImageBitmap(readTarget(out));
+  free(out);
+  return bitmap;
+}
 function draw(pr, out, texs, uni) {
   gl.useProgram(pr.p);
   gl.bindFramebuffer(gl.FRAMEBUFFER, out ? out.fb : null);
@@ -927,11 +971,11 @@ function blurAt(k, size) {
   }
   return src;
 }
-function maskUniforms(near, far) {
+function maskUniforms(near, far, sensitivity = P.dofSens, feather = P.dofFeather, grow = P.dofGrow, depthPoints = P.depthPoints) {
   return {
-    uRes: [T.full.w, T.full.h], uThr: 1 - P.dofSens, uFeather: P.dofFeather * 0.5,
-    uGrow: P.dofGrow, uNear: near, uFar: far,
-    uDp: v4(P.depthPoints || [], (p) => [p.x, 1 - p.y, p.depth, p.range || 0.2]),
+    uRes: [T.full.w, T.full.h], uThr: 1 - sensitivity, uFeather: feather * 0.5,
+    uGrow: grow, uNear: near, uFar: far,
+    uDp: v4(depthPoints || [], (p) => [p.x, 1 - p.y, p.depth, p.range || 0.2]),
   };
 }
 // small top-down depth map (before Near/Far) for the 3D preview
@@ -973,18 +1017,24 @@ function render() {
     { ...colorUniforms(), uCrop: cropCut },
   );
   let base = T.full;
+  const needMotionMask = P.mb > 0 && on("mb") && P.mbMaskMode > 0,
+    lensActive = on("lens") && (P.lens || P.lensShow);
+  if (hasMask && lensActive) {
+    draw(prog.mask, T.subjectMask, { uMask: maskTex },
+      maskUniforms(0, 1, P.dofSens, 0.1, 0, []));
+  }
   if (P.noise > 0) {
     draw(prog.nr, T.nr, { uSrc: T.full.t },
       { uRes: [T.full.w, T.full.h], uAmt: P.noise, uCol: P.noiseColor });
     base = T.nr;
   }
   SRC = base.t;
-  if (on("lens") && (P.lens || P.lensShow)) {
+  if (lensActive) {
     // Lens blur shares the lens engine with DoF and takes its place while on
     draw(
       prog.lens,
       T.m,
-      {},
+      { uDepthMask: hasMask ? T.subjectMask.t : blankTex },
       {
         uRes: [T.full.w, T.full.h],
         uC: [P.lensX, 1 - P.lensY],
@@ -994,6 +1044,7 @@ function render() {
         uAng: (P.lensAngle * Math.PI) / 180,
         uRatio: P.lensRatio,
         uDp: v4(P.lensDepthPoints || [], (p) => [p.x, 1 - p.y, p.depth, 1]),
+        uUseDepth: hasMask ? 1 : 0,
       },
     );
     drawBands(
@@ -1034,6 +1085,14 @@ function render() {
     draw(prog.blur, T.q1, { uSrc: SRC }, { uDir: [3 / T.q1.w, 0] });
     draw(prog.blur, T.q2, { uSrc: T.q1.t }, { uDir: [0, 3 / T.q1.h] });
   }
+  if (hasMask && needMotionMask) {
+    draw(prog.mask, T.subjectMask, { uMask: maskTex },
+      maskUniforms(P.subjectNear, P.subjectFar, P.subjectSens, 0.1, 0, []));
+  }
+  if (hasSubjectMask && (P.subjectMaskOn || P.subjectMaskShow)) {
+    draw(prog.mask, T.subjectAdjustMask, { uMask: subjectMaskTex },
+      maskUniforms(P.subjectNear, P.subjectFar, P.subjectSens, 0.1, 0, []));
+  }
   const bloomT =
     on("bloom") && P.bloom
       ? chain(T.b1, T.b2, P.bloomRange, P.bloomSoft * 0.3, P.bloomSize)
@@ -1056,6 +1115,7 @@ function render() {
       uGlowT: glowT,
       uTexT: texT,
       uDehT: dehT, uDx: dxTex || imgTex, uBrush: brushTex || blankTex,
+      uMbMask: T.subjectMask.t, uSubjectMask: T.subjectAdjustMask.t,
     },
     {
       uH: perspective(),
@@ -1074,9 +1134,16 @@ function render() {
       uPix: P.pix, uDrama: P.drama, uDramaCl: P.dramaClarity, uDramaDe: P.dramaDesat,
       uFog: P.fog, uFogH: P.fogHeight, uFogPatch: P.fogPatch,
       uDxA: dxTex ? P.dx : 0, uDxMode: P.dxMode, uDxAsp: dxAsp,
-      uMbAmt: P.mb * on("mb"), uMbMode: P.mbMode, uMbAng: P.mbAngle, uMbSize: P.mbSize,
+      uMbAmt: P.mb * on("mb"), uMbMode: P.mbMode,
+      uMbMaskMode: hasMask ? (Number(P.mbMaskMode) || 0) : 0,
+      uMbSamples: maskPainting ? 2 : 8,
+      uMbAng: P.mbAngle, uMbSize: P.mbSize,
       uMbC: [P.mbX, 1 - P.mbY],
       uRel: P.relight, uRelC: [P.relightX, 1 - P.relightY], uRelSize: P.relightSize, uRelWarm: P.relightWarm,
+      uSubjectMaskOn: hasSubjectMask && P.subjectMaskOn ? 1 : 0,
+      uSubjectMaskShow: hasSubjectMask && P.subjectMaskShow ? 1 : 0,
+      uSubjectExp: P.subjectExp, uSubjectCon: P.subjectCon, uSubjectSat: P.subjectSat, uSubjectTemp: P.subjectTemp,
+      uBackgroundExp: P.backgroundExp, uBackgroundCon: P.backgroundCon, uBackgroundSat: P.backgroundSat, uBackgroundTemp: P.backgroundTemp,
       uBrushOn: brushTex ? 1 : 0, uMaskExp: P.maskExp, uMaskCon: P.maskCon, uMaskSat: P.maskSat,
       uMaskTemp: P.maskTemp, uMaskShow: P.maskShow ? 1 : 0,
       uGradOn: P.gradMaskOn ? 1 : 0, uGradInvert: P.gradInvert ? 1 : 0,
@@ -1115,12 +1182,16 @@ const heavy = () =>
   (P.lensOn !== false && (P.lens > 0 || P.lensShow)) ||
   (P.dofOn !== false && hasMask && (P.dof > 0 || P.dofShowMask));
 function request() {
-  if (dirty) return;
-  dirty = true;
+  const interactive = performance.now() <= interactiveMaskUntil;
+  if (dirty && !interactive) return;
+  if (!dirty) dirty = true;
   clearTimeout(pendingT);
-  const wait = heavy() ? Math.max(0, HEAVY_MS - (performance.now() - lastRender)) : 0;
+  const wait = heavy() && !interactive
+    ? Math.max(0, HEAVY_MS - (performance.now() - lastRender))
+    : 0;
   const run = () => (self.requestAnimationFrame || setTimeout)(() => {
     if (!dirty) return; // a snapshot already drew this frame
+    if (!img) { dirty = false; return; }
     try {
       postMessage({ type: "rendering" });
       render();
@@ -1133,16 +1204,24 @@ function request() {
   pendingT = setTimeout(run, wait);
 }
 
-function setMask({ width: w, height: h, data }) {
-  // subject mask, flipped to WebGL row order
-  const f = new Float32Array(w * h);
+let interactiveMaskUntil = 0;
+let maskPainting = false;
+function setMask({ width: w, height: h, data, maskKind = "depth" }) {
+  // Subject confidence is byte-packed to keep detection and brush uploads small.
+  const f = new Uint8Array(w * h);
   for (let y = 0; y < h; y++)
     f.set(data.subarray((h - 1 - y) * w, (h - y) * w), y * w);
-  if (!maskTex) maskTex = gl.createTexture();
-  gl.bindTexture(gl.TEXTURE_2D, maskTex);
-  gl.texImage2D(gl.TEXTURE_2D, 0, gl.R16F, w, h, 0, gl.RED, gl.FLOAT, f);
+  const isSubject = maskKind === "subject";
+  let texture = isSubject ? subjectMaskTex : maskTex;
+  if (!texture) texture = gl.createTexture();
+  if (isSubject) subjectMaskTex = texture;
+  else maskTex = texture;
+  gl.bindTexture(gl.TEXTURE_2D, texture);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, w, h, 0, gl.RED, gl.UNSIGNED_BYTE, f);
   texParams(gl.LINEAR);
-  hasMask = true;
+  if (isSubject) hasSubjectMask = true;
+  else hasMask = true;
+  interactiveMaskUntil = performance.now() + 120;
   request();
 }
 function setBrush({ width: w, height: h, data }) {
@@ -1156,7 +1235,7 @@ function setBrush({ width: w, height: h, data }) {
   gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, w, h, 0, gl.RED, gl.UNSIGNED_BYTE, f);
   texParams(gl.LINEAR);
-  request();
+  editing();
 }
 function preview(size) {
   // small top-down copy of the original photo for the AI
@@ -1214,7 +1293,13 @@ function buildTargets() {
   Object.values(T).forEach(free);
   const qw = Math.max(1, W >> 2),
     qh = Math.max(1, H >> 2);
-  T = { full: target(W, H), dof: target(W, H), nr: target(W, H) };
+  T = {
+    full: target(W, H),
+    dof: target(W, H),
+    nr: target(W, H),
+    subjectMask: target(W, H),
+    subjectAdjustMask: target(W, H),
+  };
   for (const k of [
     "q1",
     "q2",
@@ -1254,7 +1339,8 @@ function applyCrop() {
   imgH = H;
   cv.width = Math.max(1, Math.round(imgW * S));
   cv.height = Math.max(1, Math.round(imgH * S));
-  hasMask = false; // the subject mask belongs to the old framing
+  hasMask = false; // masks belong to the old framing
+  hasSubjectMask = false;
   freeProofRT();
   buildTargets();
   postMessage({ type: "dimensions", width: imgW, height: imgH });
@@ -1270,6 +1356,7 @@ function resize(w, h) {
   cv.height = h;
   S = 1;
   hasMask = false;
+  hasSubjectMask = false;
   img = true;
   freeProofRT();
   buildTargets();
@@ -1406,8 +1493,21 @@ const handle = async ({ data: m }) => {
         antialias: false,
       });
       if (!gl) throw new Error("WebGL2 is not available on this device.");
-      cv.addEventListener("webglcontextlost", () =>
-        postMessage({ type: "error", message: "The graphics context was lost. Restart the app and lower the blur." }));
+      let contextLossReported = false, restoreTimer;
+      const reportUnrecoverable = () => {
+        if (contextLossReported) return;
+        contextLossReported = true;
+        postMessage({ type: "webgl-fatal" });
+      };
+      cv.addEventListener("webglcontextlost", (event) => {
+        event.preventDefault();
+        postMessage({ type: "webgl-context-lost" });
+        restoreTimer = setTimeout(reportUnrecoverable, 3000);
+      });
+      cv.addEventListener("webglcontextrestored", () => {
+        clearTimeout(restoreTimer);
+        reportUnrecoverable();
+      });
       ext = gl.getExtension("EXT_color_buffer_float");
       const buf = gl.createBuffer();
       gl.bindBuffer(gl.ARRAY_BUFFER, buf);
@@ -1419,6 +1519,7 @@ const handle = async ({ data: m }) => {
       gl.enableVertexAttribArray(0);
       gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
       prog = {
+        before: program(BEFORE),
         color: program(COLOR),
         blur: program(BLUR),
         nr: program(NR),
@@ -1448,7 +1549,10 @@ const handle = async ({ data: m }) => {
       );
     } else if (m.type === "image") await setImage(m.bitmap);
     else if (m.type === "imageRaw") setRaw(m);
-    else if (m.type === "preview") preview(m.size || 512);
+    else if (m.type === "preview") {
+      if (img) preview(m.size || 512);
+      else postMessage({ type: "preview", error: "Open an image before detecting a subject." });
+    }
     else if (m.type === "depthMap") depthMap();
     else if (m.type === "hold") {
       holding = m.on;
@@ -1469,6 +1573,16 @@ const handle = async ({ data: m }) => {
         request();
       }
     } else if (m.type === "mask") setMask(m);
+    else if (m.type === "maskPainting") {
+      maskPainting = !!m.active;
+      clearTimeout(idleT);
+      if (maskPainting && imgW) {
+        setScale(Math.min(1, MASK_PREVIEW_MAX / Math.max(imgW, imgH)));
+      } else if (!maskPainting) {
+        setScale(1);
+        request();
+      }
+    }
     else if (m.type === "brushMask") setBrush(m);
     else if (m.type === "reset") {
       for (const k in P) delete P[k];
@@ -1497,7 +1611,10 @@ const handle = async ({ data: m }) => {
       request();
     } else if (m.type === "snapshot") {
       // rendered photo as an ImageBitmap (scopes, export preview, export)
-      if (!img) return;
+      if (!img) {
+        postMessage({ type: "snapshot", id: m.id, error: "No image is open." });
+        return;
+      }
       if (!m.size) {
         clearTimeout(idleT);
         setScale(1);
@@ -1508,16 +1625,28 @@ const handle = async ({ data: m }) => {
       // Soft proofing is preview-only: snapshots always come from the
       // unproofed FX result, never from the proofed display canvas.
       const bitmap = await captureBitmap(m.size);
-      postMessage(
-        {
-          type: "snapshot",
-          id: m.id,
-          bitmap,
-          fullW: imgW,
-          fullH: imgH,
-        },
-        [bitmap],
-      );
+      const response = { type: "snapshot", id: m.id, bitmap, fullW: imgW, fullH: imgH };
+      const transfer = [bitmap];
+      if (m.before) {
+        response.beforeBitmap = await captureBeforeBitmap(m.size);
+        transfer.push(response.beforeBitmap);
+      }
+      postMessage(response, transfer);
+    } else if (m.type === "clear") {
+      clearTimeout(idleT);
+      maskPainting = false;
+      img = null; hasMask = hasSubjectMask = false; imgW = imgH = 0; srcW = srcH = 1; cropCut = [0, 0, 0, 0];
+      freeProofRT();
+      Object.values(T).forEach(free); T = {};
+      if (imgTex) gl.deleteTexture(imgTex);
+      if (maskTex) gl.deleteTexture(maskTex);
+      if (subjectMaskTex) gl.deleteTexture(subjectMaskTex);
+      if (brushTex) gl.deleteTexture(brushTex);
+      imgTex = maskTex = subjectMaskTex = brushTex = null;
+      if (cv.width !== 1) cv.width = 1;
+      if (cv.height !== 1) cv.height = 1;
+      gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
+      postMessage({ type: "cleared" });
     } else if (m.type === "params") {
       Object.assign(P, m.params);
       if (m.params.curves) {
