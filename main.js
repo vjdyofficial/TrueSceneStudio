@@ -190,8 +190,8 @@ ipcMain.handle("FONT_PICKER_OPEN", (event, options = {}) => {
 });
 
 const ICC = {
-  srgb: path.join(__dirname, "profiles", "sRGB-v2-magic.icc"),
-  "adobe-rgb": path.join(__dirname, "profiles", "AdobeRGB1998.icc"),
+  srgb: "srgb",
+  "adobe-rgb": path.join(__dirname, "profiles", "AdobeCompat-v2.icc"),
   "display-p3": "p3",
   rec2020: path.join(__dirname, "profiles", "Rec2020-v2-magic.icc"),
   rec709: path.join(__dirname, "profiles", "Rec709.icc"),
@@ -259,11 +259,9 @@ ipcMain.handle(
 
       if (metadata) img = img.keepExif();
 
-      if (space !== "srgb") {
-        const profile = ICC[space];
-        if (!profile) throw new Error(`Unsupported ICC profile: ${space}`);
-        img = img.withIccProfile(profile);
-      }
+      const profile = ICC[space];
+      if (!profile) throw new Error(`Unsupported ICC profile: ${space}`);
+      img = img.withIccProfile(profile, { attach: true });
 
       img =
         ext === "png"
@@ -273,7 +271,12 @@ ipcMain.handle(
               chromaSubsampling: "4:4:4",
             });
 
-      await img.toFile(filePath);
+      const output = await img.toBuffer();
+      const outputMetadata = await sharp(output).metadata();
+      const expectedProfile = path.isAbsolute(profile) ? await fsp.readFile(profile) : null;
+      if (!outputMetadata.icc?.length || (expectedProfile && !outputMetadata.icc.equals(expectedProfile)))
+        throw new Error(`The ${space} ICC profile was not embedded in the exported image.`);
+      await fsp.writeFile(filePath, output);
 
       return filePath;
     } catch (error) {

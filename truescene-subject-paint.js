@@ -248,9 +248,10 @@ export function start({ panels, viewEl, worker, maskType = 'depth' }) {
   function paint(event) {
     const rect = viewEl.getBoundingClientRect();
     if (!rect.width || !rect.height) return;
-    const x = Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width)) * mask.width;
-    const y = Math.min(1, Math.max(0, (event.clientY - rect.top) / rect.height)) * mask.height;
-    const radius = Math.max(1, size * mask.height / 2);
+    const crop = window.currentCrop || [0, 0, 1, 1];
+    const x = (crop[0] + Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width)) * crop[2]) * mask.width;
+    const y = (crop[1] + Math.min(1, Math.max(0, (event.clientY - rect.top) / rect.height)) * crop[3]) * mask.height;
+    const radius = Math.max(1, size * mask.height * crop[3] / 2);
     const color = mode === 'erase' ? '0,0,0' : '255,255,255';
     const distance = lastPoint ? Math.hypot(x - lastPoint[0], y - lastPoint[1]) : 0;
     const steps = Math.max(1, Math.ceil(distance / Math.max(1, radius * 0.35)));

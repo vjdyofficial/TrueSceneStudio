@@ -153,7 +153,7 @@ export const exports = {
   exportintoDirectory(on = true) { this.o.intoDir = on; return this; }, // save straight into the folder, no dialog
   exportDirectory(dir = '') { this.o.dir = dir; return this; },          // missing/empty = Documents/VJDY Official/Truescene/Exported
   textcolor(c) { this.o.color = c; return this; },
-  colorspace(s = 'srgb') { this.o.space = s; return this; }, // srgb, display-p3, adobe-rgb, prophoto, colormatch, cmyk
+  colorspace(s = 'srgb') { this.o.space = s; return this; }, // srgb, adobe-rgb, display-p3, rec2020, rec709, prophoto, colormatch, cmyk
   palette(config = {}) { this.o.palette = { ...this.o.palette, ...config, swatches: [...(config.swatches || [])] }; return this; },
   metadata(keep = true) { this.o.metadata = keep; return this; },
   format(type = 'image/jpeg', quality = .95) { this.o.type = type; this.o.quality = quality; return this; },
@@ -170,13 +170,20 @@ export const exports = {
   },
   async saveascopy(options = {}) { // never overwrites the original; options: { dir, name }
     if (typeof options === 'string') options = { name: options };
-    const ext = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' }[this.o.type], q = this.o.quality, conv = this.o.space !== 'srgb';
+    const ext = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' }[this.o.type], q = this.o.quality, space = this.o.space, conv = space !== 'srgb';
     const base = options.name || (source ? source.name.replace(/\.[^.]+$/, '') : 'truescene');
-    if (conv) this.o.quality = 1; const blob = await this.render(); this.o.quality = q; // max quality before ICC conversion
+    let blob;
+    try {
+      if (conv) this.o.quality = 1;
+      blob = await this.render();
+    } finally {
+      this.o.quality = q;
+    }
     const req = globalThis.require; // Electron with nodeIntegration: main process converts, encodes and saves
     if (req) return req('electron').ipcRenderer.invoke('truescene:export', { name: `${base}_copy.${ext}`, ext,
-      data: new Uint8Array(await blob.arrayBuffer()), space: this.o.space, quality: Math.round(q * 100), metadata: this.o.metadata,
+      data: new Uint8Array(await blob.arrayBuffer()), space, quality: Math.round(q * 100), metadata: this.o.metadata,
       dir: options.dir || (this.o.intoDir ? (await import('./truescene-library.js')).resolveDir(this.o.dir) : null) });
+    if (conv) throw new Error('Color-space conversion requires the TrueScene Studio export service.');
     const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `${base}_copy.${ext}`; a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 2000);
   }

@@ -396,9 +396,10 @@ const EXTRACT = `uniform sampler2D uSrc;uniform float uLo,uSoft;uniform vec2 uPx
 void main(){vec3 c=(texture(uSrc,v+uPx*vec2(-1,-1)).rgb+texture(uSrc,v+uPx*vec2(1,-1)).rgb
  +texture(uSrc,v+uPx*vec2(-1,1)).rgb+texture(uSrc,v+uPx*vec2(1,1)).rgb)*.25;
  o=vec4(c*smoothstep(uLo-uSoft,uLo+uSoft+1e-3,luma(c)),1);}`;
-const MASK = `uniform sampler2D uMask;uniform vec4 uDp[8];uniform vec2 uRes;uniform float uThr,uFeather,uGrow,uNear,uFar;
-void main(){float m=texture(uMask,v).r;vec2 e=abs(uGrow)*.015*vec2(uRes.y/uRes.x,1.);
- for(int i=0;i<8;i++){float a=float(i)*.785;float t=texture(uMask,v+e*vec2(cos(a),sin(a))).r;m=uGrow>0.?max(m,t):uGrow<0.?min(m,t):m;}
+const MASK = `uniform sampler2D uMask;uniform vec4 uDp[8],uCrop;uniform vec2 uRes;uniform float uThr,uFeather,uGrow,uNear,uFar;
+void main(){vec2 maskUV=uCrop.xy+v*(1.-uCrop.zw);float m=texture(uMask,maskUV).r;
+ vec2 maskRes=vec2(textureSize(uMask,0)),e=abs(uGrow)*.015*vec2(maskRes.y/maskRes.x,1.);
+ for(int i=0;i<8;i++){float a=float(i)*.785;float t=texture(uMask,maskUV+e*vec2(cos(a),sin(a))).r;m=uGrow>0.?max(m,t):uGrow<0.?min(m,t):m;}
  float a=1.-smoothstep(uThr-uFeather,uThr+uFeather+1e-3,m);
  for(int i=0;i<8;i++){if(uDp[i].w<=0.)continue;vec2 d=(v-uDp[i].xy)*vec2(uRes.x/uRes.y,1.); // w = range (radius)
   a=mix(a,uDp[i].z,1.-smoothstep(uDp[i].w*.6,uDp[i].w+1e-3,length(d)));}
@@ -429,7 +430,7 @@ void main(){float a=amt(v);
 // Final pass: perspective, sharpen and shader effects (not in .cube)
 let dxTex = null, dxAsp = 1; // double exposure image
 let brushTex = null, blankTex = null; // painted mask, and an empty 1x1 fallback
-const FX = `uniform sampler2D uSrc,uBlur,uBloomT,uHalT,uGlowT,uTexT,uDehT;uniform mat3 uH;uniform vec2 uRes;
+const FX = `uniform sampler2D uSrc,uBlur,uBloomT,uHalT,uGlowT,uTexT,uDehT;uniform mat3 uH;uniform vec2 uRes;uniform vec4 uCrop;
 uniform float uSharp,uEdge,uStructure,uGlow,uTex,uGrain,uVig,uDehaze,uBloom,uHal,uHalGL,uHalDst,uHalShift,uCA,uCAFall,uCABal,uCAAna,uGrainSz,uVigSz,uVigFe,uDuo,uDuoBal,uDuoCon;uniform vec4 uRed[8];uniform sampler2D uDx;uniform float uPix,uDrama,uDramaCl,uDramaDe,uFog,uFogH,uFogPatch,uDxA,uDxMode,uDxAsp;uniform vec3 uDuoA,uDuoB;
 uniform vec3 uHalCol;uniform vec4 uSel[8],uSelA[8]; // sel: x,y,radius,active  adj: bright,contrast,sat,structure
 uniform sampler2D uBrush,uMbMask,uSubjectMask;uniform float uMbAmt,uMbMode,uMbMaskMode,uMbSamples,uMbAng,uMbSize,uRel,uRelSize,uRelWarm,uBrushOn,uMaskExp,uMaskCon,uMaskSat,uMaskTemp,uMaskShow,uSubjectMaskOn,uSubjectMaskShow,uSubjectExp,uSubjectCon,uSubjectSat,uSubjectTemp,uBackgroundExp,uBackgroundCon,uBackgroundSat,uBackgroundTemp,uGradOn,uGradInvert,uGradShow,uGradShape,uGradExp,uGradCon,uGradSat,uGradTemp;uniform vec2 uMbC,uRelC,uGradA,uGradB;
@@ -496,7 +497,8 @@ void main(){
  if(uFog>0.){float n=vnoise(uv*asp*4.)*.65+vnoise(uv*asp*11.)*.35;
   float f=uFog*(1.-smoothstep(uFogH-.3,uFogH+.3,uv.y))*(1.-uFogPatch*n);c=mix(c,vec3(.82,.85,.88),f);}
  c=mix(c,mix(uDuoA,uDuoB,clamp((luma(c)-.5)*(1.+uDuoCon*2.)+.5+uDuoBal*.5,0.,1.)),uDuo);
- float brush=texture(uBrush,uv).r,grad=0.;
+ vec2 maskUv=uCrop.xy+uv*(1.-uCrop.zw);
+ float brush=texture(uBrush,maskUv).r,grad=0.;
  if(uGradOn>.5){
   vec2 asp=vec2(uRes.x/uRes.y,1.),p=(uv-uGradA)*asp,d=(uGradB-uGradA)*asp;
   float dd=dot(d,d),t=0.;
@@ -975,6 +977,7 @@ function maskUniforms(near, far, sensitivity = P.dofSens, feather = P.dofFeather
   return {
     uRes: [T.full.w, T.full.h], uThr: 1 - sensitivity, uFeather: feather * 0.5,
     uGrow: grow, uNear: near, uFar: far,
+    uCrop: cropCut,
     uDp: v4(depthPoints || [], (p) => [p.x, 1 - p.y, p.depth, p.range || 0.2]),
   };
 }
@@ -1118,7 +1121,7 @@ function render() {
       uMbMask: T.subjectMask.t, uSubjectMask: T.subjectAdjustMask.t,
     },
     {
-      uH: perspective(),
+      uH: perspective(), uCrop: cropCut,
       uRes: [T.full.w, T.full.h],
       uGrainSz: 1 + P.grainSize * 3,
       uVigSz: P.vigSize,
@@ -1195,7 +1198,7 @@ function request() {
     try {
       postMessage({ type: "rendering" });
       render();
-      postMessage({ type: "rendered", width: imgW, height: imgH });
+      postMessage({ type: "rendered", width: imgW, height: imgH, sourceWidth: srcW, sourceHeight: srcH });
     } catch (e) {
       dirty = false;
       postMessage({ type: "error", message: e?.message || String(e) });
@@ -1239,9 +1242,9 @@ function setBrush({ width: w, height: h, data }) {
 }
 function preview(size) {
   // small top-down copy of the original photo for the AI
-  const s = Math.min(1, size / Math.max(imgW, imgH)),
-    w = Math.max(1, Math.round(imgW * s)),
-    h = Math.max(1, Math.round(imgH * s));
+  const s = Math.min(1, size / Math.max(srcW, srcH)),
+    w = Math.max(1, Math.round(srcW * s)),
+    h = Math.max(1, Math.round(srcH * s));
   const t = target(w, h);
   draw(prog.blur, t, { uSrc: imgTex }, { uDir: [0, 0] });
   let px;
@@ -1339,11 +1342,9 @@ function applyCrop() {
   imgH = H;
   cv.width = Math.max(1, Math.round(imgW * S));
   cv.height = Math.max(1, Math.round(imgH * S));
-  hasMask = false; // masks belong to the old framing
-  hasSubjectMask = false;
   freeProofRT();
   buildTargets();
-  postMessage({ type: "dimensions", width: imgW, height: imgH });
+  postMessage({ type: "dimensions", width: imgW, height: imgH, sourceWidth: srcW, sourceHeight: srcH });
 }
 function resize(w, h) {
   srcW = w;
@@ -1361,7 +1362,7 @@ function resize(w, h) {
   freeProofRT();
   buildTargets();
   applyCrop();
-  postMessage({ type: "dimensions", width: imgW, height: imgH });
+  postMessage({ type: "dimensions", width: imgW, height: imgH, sourceWidth: srcW, sourceHeight: srcH });
   request();
 }
 let holding = false; // true while a slider, wheel or curve is held down

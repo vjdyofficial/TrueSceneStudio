@@ -175,18 +175,21 @@ const fitPreviewCanvas = () => {
   beforeCanvas.style.height = viewCanvas.style.height;
   updateComparisonSplit();
 };
-const setPreviewDimensions = ({ width, height }) => {
+const setPreviewDimensions = ({ width, height, sourceWidth = width, sourceHeight = height }) => {
   if (!(width > 0 && height > 0)) return;
   previewDimensions = { width, height };
   viewCanvas.dataset.fullWidth = width;
   viewCanvas.dataset.fullHeight = height;
+  viewCanvas.dataset.sourceWidth = sourceWidth;
+  viewCanvas.dataset.sourceHeight = sourceHeight;
   fitPreviewCanvas();
 };
 if (window.ResizeObserver) new ResizeObserver(fitPreviewCanvas).observe(viewportBox);
 else window.addEventListener('resize', fitPreviewCanvas);
 
 const state = {}; // every edit of the current photo (saved per image)
-const send = params => { Object.assign(state, params); worker.postMessage({ type: 'params', params }); window.onEdit?.(); window.dispatchEvent(new Event('truescene:edit')); };
+window.currentCrop = null;
+const send = params => { Object.assign(state, params); window.currentCrop = state.crop || null; worker.postMessage({ type: 'params', params }); window.onEdit?.(); window.dispatchEvent(new Event('truescene:edit')); };
 const download = (blob, name) => { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000); };
 worker.onmessage = ({ data: m }) => {
   if (m.type === 'rendering') notify('render', 'busy', 'Rendering…');
@@ -647,8 +650,9 @@ ex.innerHTML = `<summary>Export</summary>
       <section class="ex-group">
         <h4>Output</h4>
         <label class="row"><span>Format</span><select id="exFmt"><option value="image/jpeg">JPG</option><option value="image/png">PNG</option></select></label>
-        <label class="row"><span>Color space</span><select id="exSpace"><option value="srgb">sRGB</option><option value="display-p3">Display P3</option>
-          <option value="adobe-rgb">Adobe RGB (1998)</option><option value="prophoto">ProPhoto RGB</option><option value="colormatch">ColorMatch RGB</option>
+        <label class="row"><span>Color space</span><select id="exSpace"><option value="srgb">sRGB</option><option value="adobe-rgb">Adobe RGB</option>
+          <option value="display-p3">Display P3</option><option value="rec2020">Rec. 2020</option><option value="rec709">Rec. 709</option>
+          <option value="prophoto">ProPhoto RGB</option><option value="colormatch">ColorMatch RGB</option>
           <option value="cmyk">CMYK (JPG only)</option></select></label>
         <label class="row"><span>Palette style</span><select id="exPaletteStyle"><option value="strip">Strip</option><option value="square">Squares</option><option value="circle">Circles</option></select></label>
         <label class="row" id="exPaletteOrientationRow"><span>Palette layout</span><select id="exPaletteOrientation"><option value="horizontal">Horizontal</option><option value="vertical">Vertical</option></select></label>
@@ -693,7 +697,12 @@ ex.innerHTML = `<summary>Export</summary>
       </section>
     </div>
     <aside class="ex-side">
-      <canvas id="exPreview"></canvas>
+      <div id="exPreviewFrame" class="ex-preview-frame">
+        <canvas id="exPreview"></canvas>
+        <button type="button" id="exPreviewFullscreen" class="icon_button" aria-label="Show export preview fullscreen" title="Show fullscreen preview">
+          <img src="icons/monosource/fullscreen.svg" class="tint" alt="">
+        </button>
+      </div>
       <div class="ex-actions">
         <button type="button" id="exQueue">Queue…</button>
         <button type="button" id="exSave"><img src="icons/monosource/save.svg" class="tint" alt="">Export</button>
@@ -702,6 +711,25 @@ ex.innerHTML = `<summary>Export</summary>
   </div>`;
 document.getElementById('panels').append(ex);
 const $ = id => document.getElementById(id), pv = $('exPreview');
+const previewFrame = $('exPreviewFrame'), previewFullscreen = $('exPreviewFullscreen');
+const togglePreviewFullscreen = async () => {
+  try {
+    if (document.fullscreenElement === previewFrame) await document.exitFullscreen();
+    else await previewFrame.requestFullscreen();
+  } catch (error) {
+    console.error('Fullscreen export preview failed:', error);
+    notify('export', 'error', `Fullscreen preview failed: ${error.message}`);
+  }
+};
+previewFullscreen.onclick = togglePreviewFullscreen;
+pv.title = 'Click to toggle fullscreen preview';
+pv.addEventListener('click', togglePreviewFullscreen);
+document.addEventListener('fullscreenchange', () => {
+  const active = document.fullscreenElement === previewFrame;
+  previewFullscreen.setAttribute('aria-label', active ? 'Exit fullscreen preview' : 'Show export preview fullscreen');
+  previewFullscreen.title = active ? 'Exit fullscreen preview' : 'Show fullscreen preview';
+  previewFullscreen.querySelector('img').src = active ? 'icons/monosource/close.svg' : 'icons/monosource/fullscreen.svg';
+});
 paletteExportButton = $('exPaletteExport');
 paletteExportButton.disabled = !currentPalette || !palettePrefs.enabled;
 paletteExportButton.onclick = async () => {
@@ -803,6 +831,7 @@ ex.addEventListener('toggle', updatePreview);
 $('exSave').onclick = async () => {
   notify('image', 'busy', 'Exporting image…');
   try {
+    ex.dispatchEvent(new Event('change'));
     const saved = await exports.saveascopy();
     if (saved === null || saved?.canceled) notify('image', 'canceled', 'Image export canceled');
     else notify('image', 'done', 'Image exported');
@@ -827,7 +856,8 @@ import('./truescene-library.js').then(lib => {
     depthPoints.splice(0, Infinity, ...(p.depthPoints || [])); showDepth();
     lensDepthPoints.splice(0, Infinity, ...(p.lensDepthPoints || [])); showLensDepth(); loaders.forEach(l => l.load(p));
     window.dispatchEvent(new Event('truescene:points'));
-    const { lut, ...rest } = p; setLut(lut || null, false); send(rest); current = name;
+    const { lut, ...rest } = p; const lutReady = setLut(lut || null, false); send(rest); current = name;
+    return lutReady;
   }
   window.applyEdits = applyState;
   window.openImage = async src => { // a File, or a path on disk: openImage('C:\\Photos\\IMG_0001.CR3')
@@ -889,12 +919,16 @@ import('./truescene-library.js').then(lib => {
   let lutRun = 0;
   async function lutThumb(name) {
     const c = document.createElement('canvas'); c.width = 112; c.height = 74;
-    c.style.cssText = 'display:block;border-radius:4px';
     const g = c.getContext('2d', { willReadFrequently: true });
     const fade = g.createLinearGradient(0, 0, 112, 74);
     ['#111', '#c44', '#cb5', '#4a7', '#47c', '#eee'].forEach((col, i) => fade.addColorStop(i / 5, col));
     g.fillStyle = fade; g.fillRect(0, 0, 112, 74); // used when the photo cannot be drawn (RAW)
-    try { const b = await createImageBitmap(window.lastFile, { resizeWidth: 112 }); g.drawImage(b, 0, (74 - b.height) / 2); b.close(); } catch {}
+    try {
+      const b = await createImageBitmap(window.lastFile, { resizeWidth: 112 });
+      const scale = Math.min(1, 112 / b.width, 74 / b.height), w = b.width * scale, h = b.height * scale;
+      g.drawImage(b, (112 - w) / 2, (74 - h) / 2, w, h);
+      b.close();
+    } catch {}
     if (name) try {
       const { size, data } = parseCube(await lib.readLut(name)), img = g.getImageData(0, 0, 112, 74), p = img.data;
       const at = v => Math.round(v / 255 * (size - 1));
@@ -904,7 +938,12 @@ import('./truescene-library.js').then(lib => {
       }
       g.putImageData(img, 0, 0);
     } catch (err) { console.warn(name, err.message); }
-    return c;
+    const preview = document.createElement('img');
+    preview.width = 112; preview.height = 74;
+    preview.style.cssText = 'display:block;width:112px;height:74px;object-fit:contain;border-radius:4px';
+    preview.alt = name ? `Preview of ${name}` : 'Original photo preview';
+    preview.src = c.toDataURL('image/png');
+    return preview;
   }
   async function confirmRemove(message) {
     try { return await window.require('electron').ipcRenderer.invoke('truescene:confirm', { message }); }
@@ -933,6 +972,7 @@ import('./truescene-library.js').then(lib => {
   // the presets dialog's LUT manager uses these
   window.refreshLuts = refreshLuts;
   window.setLutByName = setLut;
+  window.renderLutThumbnail = lutThumb;
   const addLut = async f => setLut(await lib.importLut(f));
   $('cubeIn').onchange = e => e.target.files[0] && addLut(e.target.files[0]);
   refreshLuts();
@@ -997,7 +1037,7 @@ window.addEventListener('truescene:proof-change', async () => {
 (await import('./truescene-extras.js')).start({ state });
 (await import('./truescene-double.js')).start({ worker, send, loaders, box });
 (await import('./truescene-crop.js')).start({ state, send, loaders, viewEl: document.getElementById('view') });
-(await import('./truescene-presets.js')).start({ state, send, loaders, box });
+(await import('./truescene-presets.js')).start({ state, send, loaders, box, parseCube });
 (await import('./truescene-brush.js')).start({ send, box, viewEl: document.getElementById('view'), worker, loaders });
 const toolButtons = [...document.querySelectorAll('#tools button')];
 toolButtons.forEach((button, index) => {

@@ -47,8 +47,9 @@ ex.innerHTML = `<summary>Export</summary>
   <label class="row"><span>Auto-save to folder</span><input id="exInto" type="checkbox"></label>
   <label class="row"><span>Folder</span><input id="exDir" type="text" placeholder="Documents\VJDY Official\Truescene\Exported"></label>
   <label class="row"><span>Format</span><select id="exFmt"><option value="image/jpeg">JPG</option><option value="image/png">PNG</option></select></label>
-  <label class="row"><span>Color space</span><select id="exSpace"><option value="srgb">sRGB</option><option value="display-p3">Display P3</option>
-    <option value="adobe-rgb">Adobe RGB (1998)</option><option value="prophoto">ProPhoto RGB</option><option value="colormatch">ColorMatch RGB</option>
+  <label class="row"><span>Color space</span><select id="exSpace"><option value="srgb">sRGB</option><option value="adobe-rgb">Adobe RGB (1998)</option>
+    <option value="display-p3">Display P3</option><option value="rec2020">Rec. 2020</option><option value="rec709">Rec. 709</option>
+    <option value="prophoto">ProPhoto RGB</option><option value="colormatch">ColorMatch RGB</option>
     <option value="cmyk">CMYK (JPG only)</option></select></label>
   <div id="exSliders"></div><canvas id="exPreview"></canvas><button id="exSave">Save a copy</button>`;
 document.getElementById('panels').append(ex);

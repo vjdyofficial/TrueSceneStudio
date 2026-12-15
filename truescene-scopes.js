@@ -129,7 +129,10 @@ export function drawCIE(bitmap, canvas, svg) { // colored points on canvas, diag
   g.fillStyle = '#111'; g.fillRect(0, 0, W, H);
   // which primaries the pixel values are plotted with; Auto follows the zoom bar proof picker
   let space = window.cieSpace || 'auto';
-  if (space === 'auto') space = document.getElementById('proofSelect')?.value.split(':').pop() || 'srgb';
+  if (space === 'auto') {
+    const proofSpace = document.getElementById('proofSelect')?.value;
+    space = proofSpace && proofSpace !== 'auto' ? proofSpace.split(':').pop() : 'srgb';
+  }
   const M = CIE_SPACES[space] || CIE_SPACES.srgb, [m0, m1, m2, m3, m4, m5, m6, m7, m8] = M.m;
   for (let i = 0; i < d.length; i += 8) { // RGB -> XYZ -> xy
     const r = LIN[d[i]], gg = LIN[d[i + 1]], b = LIN[d[i + 2]];

@@ -20,7 +20,7 @@ export function start(worker) {
   select.id = 'proofSelect'; select.title = 'Preview color profile';
   select.style.cssText = 'margin-left:4px;flex:none;width:130px;height:32px;padding:0 6px;white-space:nowrap';
   document.getElementById('zoomBar').style.width = 'max-content'; // make room for the picker
-  for (const [value, text] of [['', 'No proof'], ['srgb', 'sRGB'], ['adobe', 'Adobe RGB'], ['p3', 'Display P3'], ['prophoto', 'ProPhoto RGB']])
+  for (const [value, text] of [['auto', 'No proof'], ['srgb', 'sRGB'], ['adobe', 'Adobe RGB'], ['p3', 'Display P3'], ['prophoto', 'ProPhoto RGB']])
     select.add(new Option(text, value));
   const display = document.createElement('select');
   display.id = 'displayType'; display.title = 'Display type';
@@ -44,27 +44,32 @@ export function start(worker) {
     if (!savedDisplay) savedDisplay = 'ignored';
     savedProfile = savedProfile.slice(4);
   }
+  if (!savedProfile || savedProfile === 'none') savedProfile = 'auto';
   select.value = savedProfile;
-  if (select.selectedIndex < 0) select.value = '';
+  if (['srgb', 'adobe', 'p3', 'prophoto'].includes(window.cieSpace))
+    select.value = window.cieSpace;
+  if (select.selectedIndex < 0) select.value = 'auto';
   display.value = savedDisplay || 'default';
   if (display.selectedIndex < 0) display.value = 'default';
 
   const apply = () => {
     const mode = display.value === 'vivid' ? 'look' : display.value === 'ignored' ? 'raw' : null;
-    const profile = select.value.includes(':') ? select.value.split(':')[1] : select.value || 'p3';
-    const sim = !!mode, proof = !sim && !!select.value;
+    const profileValue = select.value;
+    const profile = profileValue.includes(':') ? profileValue.split(':')[1] : profileValue === 'auto' ? 'p3' : profileValue;
+    const sim = !!mode, proof = !sim && profileValue !== 'auto';
     if (sim) document.getElementById('proofFilter').innerHTML = filter([mode, M[profile] ? profile : 'p3']);
     css.textContent = sim ? '#view, #view ~ canvas, #before { filter: url(#proofFilter); }' : '';
-    worker.postMessage({ type: 'softProof', enabled: proof, profile: proof ? select.value : 'srgb' });
-    try { localStorage.setItem(KEY, select.value); } catch {}
+    worker.postMessage({ type: 'softProof', enabled: proof, profile: proof ? profileValue : 'srgb' });
+    window.setCieSpace?.(profileValue);
+    try { localStorage.setItem(KEY, profileValue); } catch {}
     try { localStorage.setItem(TYPE_KEY, display.value); } catch {}
     window.dispatchEvent(new Event('truescene:proof-change'));
   };
   select.onchange = () => {
-    apply(); window.notify?.('render', 'done', select.value ? `Display: ${display.selectedOptions[0].text}` : 'Display: Default');
+    apply(); window.notify?.('render', 'done', select.value !== 'auto' ? `Display: ${select.selectedOptions[0].text}` : 'Display: Default');
   };
   display.onchange = () => { apply(); window.notify?.('render', 'done', `Display: ${display.selectedOptions[0].text}`); };
-  if (select.value) apply();
+  if (select.value !== 'auto') apply();
   else if (display.value !== 'default') apply();
-  window.app.proof = (profile = '') => { select.value = profile; select.onchange(); };
+  window.app.proof = (profile = 'auto') => { select.value = profile || 'auto'; select.onchange(); };
 }

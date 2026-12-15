@@ -80,8 +80,8 @@ export function start({ send, box, viewEl, worker, loaders }) {
   soft.oninput = () => lastPointer && updateCursor(lastPointer);
 
   const resize = () => {
-    const w = Number(viewEl.dataset.fullWidth) || viewEl.width || 1024,
-      h = Number(viewEl.dataset.fullHeight) || viewEl.height || 1024;
+    const w = Number(viewEl.dataset.sourceWidth) || Number(viewEl.dataset.fullWidth) || viewEl.width || 1024,
+      h = Number(viewEl.dataset.sourceHeight) || Number(viewEl.dataset.fullHeight) || viewEl.height || 1024;
     const k = Math.min(1, 1024 / Math.max(w, h));
     const nw = Math.max(16, Math.round(w * k)),
       nh = Math.max(16, Math.round(h * k));
@@ -133,11 +133,10 @@ export function start({ send, box, viewEl, worker, loaders }) {
     resize();
     const r = viewEl.getBoundingClientRect();
     if (!r.width || !r.height) return;
-    const x =
-      Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)) * mask.width;
-    const y =
-      Math.min(1, Math.max(0, (e.clientY - r.top) / r.height)) * mask.height;
-    const radius = Math.max(2, (+size.value * mask.height) / 2);
+    const crop = window.currentCrop || [0, 0, 1, 1];
+    const x = (crop[0] + Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)) * crop[2]) * mask.width;
+    const y = (crop[1] + Math.min(1, Math.max(0, (e.clientY - r.top) / r.height)) * crop[3]) * mask.height;
+    const radius = Math.max(2, (+size.value * mask.height * crop[3]) / 2);
     const g = ctx();
     const grad = g.createRadialGradient(
       x,

@@ -674,7 +674,6 @@ dialog {
   overflow-y: scroll;
   background-color: var(--bgfrost) !important;
   backdrop-filter: blur(24px) saturate(2.5);
-  animation: scaleUp 0.25s cubic-bezier(0, 0.55, 0.25, 1);
 
   select,
   input[type="text"],
@@ -971,7 +970,13 @@ select:open::picker-icon {
   min-width: 0;
 }
 
+.ex-preview-frame {
+  position: relative;
+  min-width: 0;
+}
+
 #exPreview {
+  display: block;
   width: 100%;
   aspect-ratio: 3 / 4;
   max-height: calc(85vh - 190px);
@@ -980,6 +985,31 @@ select:open::picker-icon {
   border: 1px solid var(--line);
   border-radius: 8px;
   background: color-mix(in srgb, var(--panel) 80%, #000);
+}
+
+#exPreviewFullscreen {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 1;
+  background: #222b;
+}
+
+.ex-preview-frame:fullscreen {
+  display: grid;
+  width: 100vw;
+  height: 100vh;
+  place-items: center;
+  background: #111;
+}
+
+.ex-preview-frame:fullscreen #exPreview {
+  width: auto;
+  height: auto;
+  max-width: 100vw;
+  max-height: 100vh;
+  aspect-ratio: auto;
+  border: 0;
 }
 
 .ex-actions {
@@ -1029,6 +1059,100 @@ select:open::picker-icon {
 
 .preset-files button {
   flex: 1;
+}
+
+.preset-list {
+  display: grid;
+  gap: 8px;
+  max-height: min(52vh, 440px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.preset-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 6px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.preset-item > span,
+.preset-item > input {
+  flex: 1;
+  min-width: 0;
+}
+
+.preset-item > button {
+  flex: none;
+}
+
+.preset-preview {
+  flex: none;
+  width: 56px;
+  height: 56px;
+  object-fit: contain;
+  border-radius: 4px;
+  background: #111;
+}
+
+dialog.ts.ts-presets {
+  width: min(620px, 94vw);
+  max-width: min(620px, 94vw);
+}
+
+.preset-tabs {
+  display: flex;
+  gap: 4px;
+  border-bottom: 1px solid var(--line);
+}
+
+.preset-tabs .tab {
+  flex: 1;
+  min-height: 40px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 4px 4px 0 0;
+  background: transparent;
+  color: var(--muted);
+  font-weight: 600;
+  letter-spacing: .04em;
+  cursor: pointer;
+}
+
+.preset-tabs .tab:hover {
+  background: color-mix(in srgb, var(--md-primary) 8%, transparent);
+}
+
+.preset-tabs .tab.active {
+  border-bottom-color: var(--md-primary);
+  color: var(--md-primary);
+}
+
+.preset-tab-panel {
+  padding-top: 12px;
+}
+
+.preset-tab-panel[hidden] {
+  display: none !important;
+}
+
+.preset-save-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 8px;
+}
+
+.preset-save-row input {
+  flex: 1;
+  min-width: 0;
+}
+
+.preset-save-row button {
+  flex: none;
 }
 
 dialog.ts.ts-lut {
@@ -1412,13 +1536,45 @@ label {
 .lut-manager {
   margin-top: 12px;
   padding-top: 8px;
-  border-top: 1px solid var(--line);
 }
 
 .lut-manager .item {
   display: flex;
   align-items: center;
   gap: 8px;
+}
+
+#lutMgrList {
+  max-height: 50vh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.lut-library-item {
+  display: grid;
+  grid-template-columns: 48px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 16px;
+  margin: 6px 0;
+  padding: 6px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.lut-library-preview {
+  display: block;
+  width: 48px !important;
+  height: 48px !important;
+  object-fit: cover !important;
+  border-radius: 4px;
+  background: #111;
+}
+
+.lut-library-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .lut-manager .item span {

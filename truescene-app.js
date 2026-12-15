@@ -239,6 +239,15 @@ export function start(worker) {
     show(set); // preview and monitors share one dialog
   };
 
+  const cieSelect = set.querySelector('[data-k="cie"]');
+  window.setCieSpace = space => {
+    if (!['auto', 'srgb', 'adobe', 'p3', 'prophoto'].includes(space)) return;
+    S.cie = space;
+    cieSelect.value = space;
+    save();
+    apply();
+  };
+
   // ---- Stage monitors ----
   const info = document.createElement('div'); info.id = 'info'; info.hidden = true;
   info.innerHTML = '<div id="mProps"><b id="mName"></b><div id="mCam"></div><div id="mSize"></div></div><div id="mRgb"></div><div id="mCmyk"></div>';
@@ -262,6 +271,7 @@ export function start(worker) {
     el[box ? 'checked' : 'value'] = S[k];
     el.onchange = () => {
       S[k] = box ? el.checked : el.value; save(); apply();
+      if (k === 'cie') window.app?.proof?.(S.cie);
       if (k === 'maskModel' && file && document.body.dataset.fileOpen === 'true') window.detectSubjectMask?.();
     };
   });
