@@ -1,6 +1,6 @@
 // Duotone colors + presets dialog (localStorage list + .tsc files through IPC)
 const KEY = 'truescene.presets';
-const skip = /^(points|picks|perspX|perspY|perspZ|crop|redEyes|depthPoints|lensDepthPoints|lensX|lensY|mbX|mbY|gradX1|gradY1|gradX2|gradY2|dofShowMask|lensShow|maskShow|gradShowMask|subjectMaskShow)$/i;
+const skip = /^(points|picks|perspX|perspY|perspZ|crop|redEyes|depthPoints|lensDepthPoints|lensX|lensY|mbX|mbY|gradX1|gradY1|gradX2|gradY2|grad[1-4]X[12]|grad[1-4]Y[12]|gradSelected|dofShowMask|lensShow|maskShow|gradShowMask|subjectMaskShow|grad[1-4]Show)$/i;
 const duo = (duoShadow, duoHigh) => ({ duo: 1, duoShadow, duoHigh });
 const BUILTIN = { 'Default': { duo: 0, duoShadow: '#1b1f5e', duoHigh: '#ffd27a' },
   'Duotone: Sunset': duo('#2b1055', '#ffb36b'), 'Duotone: Cyanotype': duo('#0b2545', '#e8f4f8'),
@@ -19,6 +19,43 @@ const unpack = text => {
   if (!params || typeof params !== 'object' || Array.isArray(params)) throw new Error('not a TrueScene preset');
   return { name: typeof data?.name === 'string' ? data.name : '', params };
 };
+const upgradeGradientParams = params => {
+  const upgraded = { ...params };
+  const legacyGradient = [
+    ['gradShape', 'grad1Shape'], ['gradInvert', 'grad1Invert'],
+    ['gradExp', 'grad1Exp'], ['gradCon', 'grad1Con'], ['gradSat', 'grad1Sat'], ['gradTemp', 'grad1Temp'],
+  ];
+  if (legacyGradient.some(([oldKey]) => Object.hasOwn(upgraded, oldKey))) {
+    upgraded.grad1On ??= true;
+    for (const [oldKey, newKey] of legacyGradient)
+      if (!Object.hasOwn(upgraded, newKey) && Object.hasOwn(upgraded, oldKey)) upgraded[newKey] = upgraded[oldKey];
+  }
+  for (const key of ['gradShape', 'gradInvert', 'gradExp', 'gradCon', 'gradSat', 'gradTemp',
+    'gradShowMask', 'gradX1', 'gradY1', 'gradX2', 'gradY2']) delete upgraded[key];
+  return upgraded;
+};
+const upgradeRelightParams = params => {
+  const upgraded = { ...params };
+  const mode = Math.max(1, Math.min(4, Math.round(Number(upgraded.relightMode) || 1)));
+  const targets = mode === 4 ? [4] : Array.from({ length: mode }, (_, index) => index + 1);
+  for (const [oldKey, suffix] of [
+    ['relight', 'Strength'], ['relightSize', 'Radius'], ['relightTransition', 'Softness'],
+    ['relightWarm', 'Warm'], ['relightHue', 'Hue'], ['relightSat', 'Sat'],
+  ]) {
+    for (const target of targets) {
+      const newKey = `relight${target}${suffix}`;
+      if (!Object.hasOwn(upgraded, newKey) && Object.hasOwn(upgraded, oldKey)) upgraded[newKey] = upgraded[oldKey];
+    }
+    delete upgraded[oldKey];
+  }
+  for (let mode = 1; mode <= 4; mode++) {
+    const oldKey = `relight${mode}Transition`, newKey = `relight${mode}Softness`;
+    if (!Object.hasOwn(upgraded, newKey) && Object.hasOwn(upgraded, oldKey)) upgraded[newKey] = upgraded[oldKey];
+    delete upgraded[oldKey];
+  }
+  return upgraded;
+};
+const upgradeParams = params => upgradeRelightParams(upgradeGradientParams(params));
 
 export function start({ state, send, loaders, box, parseCube }) {
   // color pickers under Effects
@@ -39,7 +76,7 @@ export function start({ state, send, loaders, box, parseCube }) {
   const apply = preset => {
     if (!window.applyEdits) return;
     const own = Object.fromEntries(Object.entries(state).filter(([k]) => skip.test(k)));
-    window.applyEdits({ ...own, ...preset }); window.onEdit?.();
+    window.applyEdits({ ...own, ...upgradeParams(preset) }); window.onEdit?.();
   };
 
   const saveTsc = async (presetName, params) => {
@@ -193,7 +230,7 @@ export function start({ state, send, loaders, box, parseCube }) {
     worker.postMessage({ type: 'snapshot', id, size: 256 });
   });
   const renderPresetPreview = async (worker, params) => {
-    const { lut, ...workerParams } = params;
+    const { lut, ...workerParams } = upgradeParams(params);
     worker.postMessage({ type: 'reset' });
     if (lut) {
       const lib = await import('./truescene-library.js');

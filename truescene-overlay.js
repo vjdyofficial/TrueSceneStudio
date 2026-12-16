@@ -46,9 +46,11 @@ export function start({
   getPoints,
   getDepthPoints,
   getLensDepthPoints,
+  getSelectedGradient,
   panel
 }) {
   const canvas = document.getElementById('overlay');
+  const relightDetails = document.querySelector('#panels > details[data-category="relight"]');
 
   if (!canvas || !viewEl || !viewport) return;
 
@@ -520,33 +522,72 @@ export function start({
       ctx.lineWidth = 2; ctx.strokeStyle = color; ctx.stroke();
     };
     const tool = getTool?.();
-    if (tool === 'gradient' || state?.gradMaskOn) {
-      const ax = x + (state?.gradX1 ?? 0.2) * w, ay = y + (state?.gradY1 ?? 0.5) * h;
-      const bx = x + (state?.gradX2 ?? 0.8) * w, by = y + (state?.gradY2 ?? 0.5) * h;
-      const shape = +(state?.gradShape ?? 0), dx = bx - ax, dy = by - ay;
-      ctx.setLineDash([6, 4]); stroke('rgba(0,0,0,.7)', 4);
-      if (shape === 1) {
-        ctx.beginPath(); ctx.arc(ax, ay, Math.max(4, Math.hypot(dx, dy)), 0, Math.PI * 2); ctx.stroke();
-        line(ax, ay, bx, by);
-      } else if (shape === 2) {
-        ctx.strokeRect(ax - Math.abs(dx), ay - Math.abs(dy), Math.abs(dx) * 2, Math.abs(dy) * 2);
-      } else if (shape === 3) {
-        line(ax - dx, ay - dy, ax + dx, ay + dy);
-        line(ax, ay, bx, by);
-      } else line(ax, ay, bx, by);
-      stroke('#52d98a', 2);
-      if (shape === 1) {
-        ctx.beginPath(); ctx.arc(ax, ay, Math.max(4, Math.hypot(dx, dy)), 0, Math.PI * 2); ctx.stroke();
-        line(ax, ay, bx, by);
-      } else if (shape === 2) {
-        ctx.strokeRect(ax - Math.abs(dx), ay - Math.abs(dy), Math.abs(dx) * 2, Math.abs(dy) * 2);
-      } else if (shape === 3) {
-        line(ax - dx, ay - dy, ax + dx, ay + dy);
-        line(ax, ay, bx, by);
-      } else line(ax, ay, bx, by);
-      ctx.setLineDash([]);
-      handle(ax, ay, '#52d98a'); handle(bx, by, '#52d98a');
-      handle((ax + bx) / 2, (ay + by) / 2, '#fff');
+    if (tool === 'gradient' && state?.gradMaskOn) {
+      const colors = ['#52d98a', '#45a9ff', '#ff9c45', '#d47bff'];
+      for (let n = 1; n <= 4; n++) {
+        if (!state[`grad${n}On`]) continue;
+        const color = colors[n - 1], selected = n === (getSelectedGradient?.() || 1);
+        const ax = x + (state[`grad${n}X1`] ?? 0.2) * w, ay = y + (state[`grad${n}Y1`] ?? 0.5) * h;
+        const bx = x + (state[`grad${n}X2`] ?? 0.8) * w, by = y + (state[`grad${n}Y2`] ?? 0.5) * h;
+        const dx = bx - ax, dy = by - ay, shape = +(state[`grad${n}Shape`] ?? 0);
+        ctx.setLineDash([6, 4]); stroke('rgba(0,0,0,.7)', selected ? 4 : 3);
+        if (shape === 1) {
+          ctx.beginPath(); ctx.arc(ax, ay, Math.max(4, Math.hypot(dx, dy)), 0, Math.PI * 2); ctx.stroke();
+          line(ax, ay, bx, by);
+        } else if (shape === 2)
+          ctx.strokeRect(ax - Math.abs(dx), ay - Math.abs(dy), Math.abs(dx) * 2, Math.abs(dy) * 2);
+        else if (shape === 3) {
+          line(ax - dx, ay - dy, ax + dx, ay + dy);
+          line(ax, ay, bx, by);
+        } else line(ax, ay, bx, by);
+        stroke(color, selected ? 2 : 1.5);
+        if (shape === 1) {
+          ctx.beginPath(); ctx.arc(ax, ay, Math.max(4, Math.hypot(dx, dy)), 0, Math.PI * 2); ctx.stroke();
+          line(ax, ay, bx, by);
+        } else if (shape === 2)
+          ctx.strokeRect(ax - Math.abs(dx), ay - Math.abs(dy), Math.abs(dx) * 2, Math.abs(dy) * 2);
+        else if (shape === 3) {
+          line(ax - dx, ay - dy, ax + dx, ay + dy);
+          line(ax, ay, bx, by);
+        } else line(ax, ay, bx, by);
+        ctx.setLineDash([]);
+        if (selected) {
+          handle(ax, ay, color); handle(bx, by, color);
+          handle((ax + bx) / 2, (ay + by) / 2, '#fff');
+        }
+      }
+    }
+
+    if (relightDetails?.open && state?.relightOn !== false) {
+      const colors = ['#e5e7eb', '#125cff', '#ef3434'];
+      for (let i = 0; i < 3; i++) {
+        const point = relightPoint(i), cx = x + point.x * w, cy = y + point.y * h;
+        const color = colors[i];
+        const radius = (state?.[`relight${i + 1}Radius`] ?? 0.4) * h;
+        const softness = state?.[`relight${i + 1}Softness`] ?? 0.5;
+        ring(cx, cy, Math.max(5, radius), color);
+        if (Number(state?.relightMode) === i + 1) ring(cx, cy, 17, '#fff');
+        const inner = radius * (1 - softness);
+        if (inner > 4) ring(cx, cy, inner, color);
+        ctx.beginPath(); ctx.arc(cx, cy, 13, 0, Math.PI * 2);
+        ctx.fillStyle = '#111'; ctx.fill();
+        ctx.beginPath(); ctx.arc(cx, cy, 10, 0, Math.PI * 2);
+        ctx.fillStyle = color; ctx.fill();
+        ctx.lineWidth = 1.5; ctx.strokeStyle = '#fff'; ctx.stroke();
+        ctx.fillStyle = i === 0 ? '#333' : '#fff';
+        ctx.font = 'bold 12px system-ui, sans-serif';
+        ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillText(String(i + 1), cx, cy);
+      }
+      if (Number(state?.relightMethod) === 1) {
+        const cx = x + (state?.relightCenterX ?? 0.5) * w;
+        const cy = y + (state?.relightCenterY ?? 0.5) * h;
+        ring(cx, cy, 15, '#fff');
+        ring(cx, cy, 7, '#fff');
+        ctx.fillStyle = '#fff'; ctx.font = 'bold 10px system-ui, sans-serif';
+        ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillText('C', cx, cy);
+      }
     }
 
     if (tool === 'lens' || state?.lensShow) {
@@ -588,19 +629,30 @@ export function start({
       y: Math.min(1, Math.max(0, (e.clientY - r.top) / r.height)), r };
   };
   const distance = (a, b, r) => Math.hypot((a.x - b.x) * r.width, (a.y - b.y) * r.height);
+  const relightPoint = index => {
+    const suffix = index === 0 ? '' : index + 1;
+    const defaults = [[0.5, 0.5], [0.28, 0.5], [0.72, 0.5]][index];
+    return {
+      x: state?.[`relightX${suffix}`] ?? defaults[0],
+      y: state?.[`relightY${suffix}`] ?? defaults[1],
+    };
+  };
+  const relightPreviewActive = () => relightDetails?.open && state?.relightOn !== false;
   viewport.addEventListener('pointerdown', e => {
     if (e.button !== 0 || !send) return;
     const p = norm(e), tool = getTool?.(), r = p.r;
     if (!r.width || !r.height) return;
-    if (tool === 'gradient') {
-      const a = { x: state.gradX1 ?? 0.2, y: state.gradY1 ?? 0.5 };
-      const b = { x: state.gradX2 ?? 0.8, y: state.gradY2 ?? 0.5 };
+    if (tool === 'gradient' && state?.gradMaskOn) {
+      const slot = getSelectedGradient?.() || 1;
+      if (!state[`grad${slot}On`]) return;
+      const a = { x: state[`grad${slot}X1`] ?? 0.2, y: state[`grad${slot}Y1`] ?? 0.5 };
+      const b = { x: state[`grad${slot}X2`] ?? 0.8, y: state[`grad${slot}Y2`] ?? 0.5 };
       const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
       const da = distance(p, a, r), db = distance(p, b, r), dm = distance(p, mid, r);
       const near = Math.min(da, db, dm);
       if (near > 14) return;
       editDrag = { type: near === da ? 'gradient-start' : near === db ? 'gradient-end' : 'gradient-move',
-        start: p, a, b };
+        start: p, a, b, slot };
     } else if (tool === 'lens' || state?.lensShow) {
       const cx = state.lensX ?? 0.5, cy = state.lensY ?? 0.5, size = state.lensSize ?? 0.15;
       const ratio = state.lensRatio ?? 1.5, angle = (state.lensAngle ?? 0) * Math.PI / 180;
@@ -627,6 +679,18 @@ export function start({
         editDrag.startPointer = Math.atan2(linear ? -dy : dy, dx);
         editDrag.angleSign = linear ? -1 : 1;
       }
+    } else if (!tool && relightPreviewActive()) {
+      if (Number(state.relightMethod) === 1) {
+        const center = { x: state.relightCenterX ?? 0.5, y: state.relightCenterY ?? 0.5 };
+        if (distance(p, center, r) <= 14) editDrag = { type: 'relight-center' };
+      }
+      if (!editDrag) {
+        const points = Array.from({ length: 3 }, (_, index) => relightPoint(index));
+        const nearest = points.map((point, index) => ({ index, distance: distance(p, point, r) }))
+          .sort((a, b) => a.distance - b.distance)[0];
+        if (nearest.distance > 14) return;
+        editDrag = { type: 'relight-point', point: nearest.index };
+      }
     } else return;
     e.stopPropagation(); e.preventDefault(); viewport.setPointerCapture(e.pointerId);
   }, true);
@@ -634,16 +698,24 @@ export function start({
     if (!editDrag || !send) return;
     e.stopPropagation();
     const p = norm(e);
-    if (editDrag.type === 'gradient-start' || editDrag.type === 'gradient-end') {
-      const key = editDrag.type === 'gradient-start' ? 'gradX1' : 'gradX2';
-      const yKey = editDrag.type === 'gradient-start' ? 'gradY1' : 'gradY2';
+    if (editDrag.type === 'relight-center') {
+      send({ relightCenterX: p.x, relightCenterY: p.y });
+    } else if (editDrag.type === 'relight-point') {
+      const suffix = editDrag.point === 0 ? '' : editDrag.point + 1;
+      send({ [`relightX${suffix}`]: p.x, [`relightY${suffix}`]: p.y });
+    } else if (editDrag.type === 'gradient-start' || editDrag.type === 'gradient-end') {
+      const key = `grad${editDrag.slot}${editDrag.type === 'gradient-start' ? 'X1' : 'X2'}`;
+      const yKey = `grad${editDrag.slot}${editDrag.type === 'gradient-start' ? 'Y1' : 'Y2'}`;
       send({ [key]: p.x, [yKey]: p.y });
     } else if (editDrag.type === 'gradient-move') {
       const dx = p.x - editDrag.start.x, dy = p.y - editDrag.start.y;
       const clamp = v => Math.min(1, Math.max(0, v));
       const ax = clamp(editDrag.a.x + dx), ay = clamp(editDrag.a.y + dy);
       const bx = clamp(editDrag.b.x + dx), by = clamp(editDrag.b.y + dy);
-      send({ gradX1: ax, gradY1: ay, gradX2: bx, gradY2: by });
+      send({
+        [`grad${editDrag.slot}X1`]: ax, [`grad${editDrag.slot}Y1`]: ay,
+        [`grad${editDrag.slot}X2`]: bx, [`grad${editDrag.slot}Y2`]: by,
+      });
     } else if (editDrag.type === 'lens-center') send({ lensX: p.x, lensY: p.y });
     else if (editDrag.type === 'lens-angle') {
       const cx = state.lensX ?? 0.5, cy = state.lensY ?? 0.5;
@@ -764,6 +836,8 @@ export function start({
   // ---- Redraw triggers ----
 
   window.addEventListener('truescene:view', () => redraw(280));
+  window.addEventListener('truescene:tool', () => redraw(0));
+  relightDetails?.addEventListener('toggle', () => redraw(0));
 
   window.addEventListener('truescene:points', () => redraw(0));
   window.addEventListener('truescene:edit', () => redraw(0));

@@ -231,13 +231,13 @@ const PANELS = {
     ['grain','Grain',0,1,0,'Grain'], ['grainSize','Size',0,1,0],
     ['pix','Pixelate',0,1,0,'Pixelate'],
     ['drama','Drama',0,1,0,'Drama'], ['dramaClarity','Drama detail',0,1,.6], ['dramaDesat','Drama fade color',0,1,.3],
-    ['fog','Fog',0,1,0,'Fog'], ['fogHeight','Fog height',0,1.3,1.3], ['fogPatch','Fog patchiness',0,1,.3],
-    ['relight','Relight',-1,1,0,'Relight'], ['relightSize','Light size',.05,1,.4], ['relightWarm','Warmth',-1,1,.5], ['relightX','Light X',0,1,.5], ['relightY','Light Y',0,1,.5]],
+    ['fog','Fog',0,1,0,'Fog'], ['fogHeight','Fog height',0,1.3,1.3], ['fogPatch','Fog patchiness',0,1,.3]],
   'Gradient Map': [['duo','Mix',0,1,0],['duoBal','Balance',-1,1,0],['duoCon','Contrast',0,1,0]],
   'Double exposure': [['dx','Strength',0,1,0]],
   'Brush mask': [],
   'Subject mask': { bypass: 'subjectMask', s: [['subjectNear','Near',0,1,0],['subjectFar','Far',0,1,1],['subjectSens','Depth sensitivity',0,1,.5]] },
   'Gradient mask': { bypass: 'gradMask', s: [] },
+  Relight: { bypass: 'relight', s: [] },
   Bloom: { bypass: 'bloom', s: [['bloom','Strength',0,1],['bloomSize','Size',0,1,.5],['bloomRange','Source range',0,1,.7],['bloomSoft','Softness',0,1,.3]] },
   Halation: { bypass: 'hal', s: [['hal','Strength',0,1],['halSize','Size',0,1,.4],['halHardness','Hardness',0,1,.5],['halGrainless','Grainless',0,1,1],
     ['halSrc','Source range',0,1,.75],['halDst','Destination range',0,1,.5],['halShift','Global shift',0,1],['halHue','Hue',0,360,10]] },
@@ -281,7 +281,7 @@ const setEditorEnabled = enabled => {
 setEditorEnabled(false);
 window.addEventListener('truescene:file', ({ detail }) => setEditorEnabled(!!detail?.open));
 // category icons that differ from the category name
-const ICONS = { 'Brush mask': 'brush', 'Motion blur': 'motion_photos_on', 'Gradient Map': 'gradient_map', 'Gradient mask': 'gradient_mask', 'Double exposure': 'camera_roll', 'Color Palette': 'style' };
+const ICONS = { 'Brush mask': 'brush', 'Motion blur': 'motion_photos_on', 'Gradient Map': 'gradient_map', 'Gradient mask': 'gradient_mask', 'Double exposure': 'camera_roll', 'Color Palette': 'style', Relight: 'relight' };
 for (const [title, p] of Object.entries(PANELS)) {
   const d = document.createElement('details'); d.open = title === 'Basic';
   d.innerHTML = `<summary>
@@ -290,7 +290,11 @@ for (const [title, p] of Object.entries(PANELS)) {
     </summary>`;
   if (p.bypass) { // bypass switch: checked = effect on
     d.querySelector('summary').insertAdjacentHTML('beforeend', `<label class="byp"><input type="checkbox" ${OFF.includes(p.bypass) ? '' : 'checked'}> On</label>`);
-    const cb = d.querySelector('.byp input'); cb.onclick = e => e.stopPropagation(); cb.onchange = () => send({ [p.bypass + 'On']: cb.checked });
+    const cb = d.querySelector('.byp input'); cb.onclick = e => e.stopPropagation(); cb.onchange = () => {
+      send({ [p.bypass + 'On']: cb.checked });
+      if (p.bypass === 'gradMask' && !cb.checked && window.activeTool?.() === 'gradient')
+        window.toggleTool('gradient');
+    };
     controls[p.bypass + 'On'] = { set: v => { cb.checked = !!v; }, def: !OFF.includes(p.bypass) };
   }
   for (const [key, label, min = -1, max = 1, def = 0, heading] of (p.s || p)) {
@@ -300,29 +304,179 @@ for (const [title, p] of Object.entries(PANELS)) {
   box[title] = d.appendChild(document.createElement('div')); root.append(d);
 }
 
-box['Gradient mask'].innerHTML = `<label class="row"><span>Shape</span><select id="gradShape">
-    <option value="0">Linear</option><option value="1">Radial</option><option value="2">Box</option><option value="3">Reflective</option>
-  </select></label>
-  <p style="opacity:.7;margin:6px 0">Drag the handles to resize or reposition the mask.</p>
-  <label class="row"><span>Invert mask</span><input id="gradInvert" type="checkbox"></label>
-  <label class="row"><span>Show mask</span><input id="gradShowMask" type="checkbox"></label>
-  <h4>Gradient Mask adjustments</h4><div id="gradAdjust"></div>`;
-document.getElementById('gradShape').onchange = e => send({ gradShape: +e.target.value });
-controls.gradShape = { set: v => { document.getElementById('gradShape').value = v; }, def: 0 };
-document.getElementById('gradInvert').onchange = e => send({ gradInvert: e.target.checked });
-controls.gradInvert = { set: v => { document.getElementById('gradInvert').checked = !!v; }, def: false };
-document.getElementById('gradShowMask').onchange = e => send({ gradShowMask: e.target.checked });
-controls.gradShowMask = { set: v => { document.getElementById('gradShowMask').checked = !!v; }, def: false };
-for (const [key, label, min, max, value] of [
-  ['gradExp', 'Exposure', -1, 1, 0],
-  ['gradCon', 'Contrast', -1, 1, 0],
-  ['gradSat', 'Saturation', -1, 1, 0],
-  ['gradTemp', 'Temperature', -1, 1, 0],
-]) {
-  const row = slider(label, min, max, value, v => send({ [key]: v }));
-  controls[key] = { set: row.set, def: value };
-  document.getElementById('gradAdjust').append(row);
+box['Gradient mask'].innerHTML = `<div class="gradient-mask-tabs" role="tablist" aria-label="Gradient mask">
+    ${[1, 2, 3, 4].map(n => `<button type="button" class="tab${n === 1 ? ' active' : ''}" data-gradient="${n}" role="tab" aria-selected="${n === 1}">${n}</button>`).join('')}
+  </div>
+  <div class="gradient-mask-slot">
+    <label class="row"><span>Mask 1</span><input id="gradSlotOn" type="checkbox"></label>
+    <label class="row"><span>Shape</span><select id="gradShape">
+      <option value="0">Linear</option><option value="1">Radial</option><option value="2">Box</option><option value="3">Reflective</option>
+    </select></label>
+    <p style="opacity:.7;margin:6px 0">Drag the handles to resize or reposition the mask.</p>
+    <label class="row"><span>Invert mask</span><input id="gradInvert" type="checkbox"></label>
+    <label class="row"><span>Show mask</span><input id="gradShowMask" type="checkbox"></label>
+    <h4>Gradient Mask adjustments</h4><div id="gradAdjust"></div>
+  </div>`;
+let selectedGradient = 1;
+const gradientKeys = (n, field) => `grad${n}${field}`;
+const gradientTabButtons = [...box['Gradient mask'].querySelectorAll('[data-gradient]')];
+const gradientSlotOn = document.getElementById('gradSlotOn');
+const gradientShape = document.getElementById('gradShape');
+const gradientInvert = document.getElementById('gradInvert');
+const gradientShowMask = document.getElementById('gradShowMask');
+const gradientAdjust = document.getElementById('gradAdjust');
+const gradientControls = [
+  ['Exp', 'Exposure', -1, 1, 0],
+  ['Con', 'Contrast', -1, 1, 0],
+  ['Sat', 'Saturation', -1, 1, 0],
+  ['Temp', 'Temperature', -1, 1, 0],
+].map(([field, label, min, max, value]) => {
+  const row = slider(label, min, max, value, v => send({ [gradientKeys(selectedGradient, field)]: v }));
+  gradientAdjust.append(row);
+  return { field, row, value };
+});
+const syncGradientSlot = () => {
+  for (const button of gradientTabButtons) {
+    const active = +button.dataset.gradient === selectedGradient;
+    button.classList.toggle('active', active);
+    button.setAttribute('aria-selected', String(active));
+  }
+  box['Gradient mask'].querySelector('.gradient-mask-slot > .row:first-child span').textContent = `Mask ${selectedGradient}`;
+  gradientSlotOn.checked = !!state[gradientKeys(selectedGradient, 'On')];
+  gradientShape.value = state[gradientKeys(selectedGradient, 'Shape')] ?? 0;
+  gradientInvert.checked = !!state[gradientKeys(selectedGradient, 'Invert')];
+  gradientShowMask.checked = !!state[gradientKeys(selectedGradient, 'Show')];
+  for (const { field, row, value } of gradientControls)
+    row.set(state[gradientKeys(selectedGradient, field)] ?? value);
+};
+gradientTabButtons.forEach(button => button.onclick = () => {
+  selectedGradient = +button.dataset.gradient;
+  syncGradientSlot();
+  window.dispatchEvent(new Event('truescene:edit'));
+});
+gradientSlotOn.onchange = () => send({ [gradientKeys(selectedGradient, 'On')]: gradientSlotOn.checked });
+gradientShape.onchange = () => send({ [gradientKeys(selectedGradient, 'Shape')]: +gradientShape.value });
+gradientInvert.onchange = () => send({ [gradientKeys(selectedGradient, 'Invert')]: gradientInvert.checked });
+gradientShowMask.onchange = () => send({ [gradientKeys(selectedGradient, 'Show')]: gradientShowMask.checked });
+controls.gradMaskOn.set = v => {
+  const input = box['Gradient mask'].parentNode.querySelector('.byp input');
+  if (input) input.checked = !!v;
+};
+for (let n = 1; n <= 4; n++) {
+  const defaults = { On: n === 1, Shape: 0, Invert: false, Show: false,
+    X1: 0.2, Y1: 0.5, X2: 0.8, Y2: 0.5, Exp: 0, Con: 0, Sat: 0, Temp: 0 };
+  for (const [field, value] of Object.entries(defaults))
+    controls[gradientKeys(n, field)] = { set: v => {
+      state[gradientKeys(n, field)] = v;
+      if (n === selectedGradient) syncGradientSlot();
+    }, def: value };
 }
+for (const [oldKey, fallback] of Object.entries({
+  gradShape: 0, gradInvert: false, gradShowMask: false, gradX1: 0.2, gradY1: 0.5,
+  gradX2: 0.8, gradY2: 0.5, gradExp: 0, gradCon: 0, gradSat: 0, gradTemp: 0,
+})) controls[oldKey] = { set: () => {}, def: fallback };
+syncGradientSlot();
+
+const relightPanel = box.Relight;
+relightPanel.parentElement.dataset.category = 'relight';
+relightPanel.innerHTML = `<div class="relight-modes" role="group" aria-label="Relight point settings">
+    ${[['1', 'Point 1'], ['2', 'Point 2'], ['3', 'Point 3'], ['4', 'Ambient']].map(([value, title]) =>
+      `<button type="button" class="tab" data-relight-mode="${value}" title="${title}">${title === 'Ambient' ? 'Ambient' : value}</button>`).join('')}
+  </div>
+  <div class="relight-methods" role="group" aria-label="Relight method">
+    <button type="button" class="tab active" data-relight-method="0" aria-pressed="true">By Point</button>
+    <button type="button" class="tab" data-relight-method="1" aria-pressed="false">Point to Center</button>
+  </div>`;
+const relightModeButtons = [...relightPanel.querySelectorAll('[data-relight-mode]')];
+const relightMethodButtons = [...relightPanel.querySelectorAll('[data-relight-method]')];
+const relightModeGroups = {};
+const relightPointRows = [];
+let relightCenterGroup = null;
+let syncRelightPoints = () => {};
+const syncRelightMethod = value => {
+  relightMethodButtons.forEach(button => {
+    const active = +button.dataset.relightMethod === +value;
+    button.classList.toggle('active', active);
+    button.setAttribute('aria-pressed', String(active));
+  });
+  relightCenterGroup?.toggleAttribute('hidden', +value !== 1);
+};
+const syncRelightMode = value => relightModeButtons.forEach(button => {
+  const active = +button.dataset.relightMode === +value;
+  button.classList.toggle('active', active);
+  button.setAttribute('aria-pressed', String(active));
+  relightModeGroups[+button.dataset.relightMode]?.toggleAttribute('hidden', !active);
+});
+relightModeButtons.forEach(button => button.addEventListener('click', () => {
+  const mode = +button.dataset.relightMode;
+  syncRelightMode(mode);
+  syncRelightPoints(mode);
+  send({ relightMode: mode });
+}));
+relightMethodButtons.forEach(button => button.addEventListener('click', () => {
+  const method = +button.dataset.relightMethod;
+  syncRelightMethod(method);
+  send({ relightMethod: method });
+}));
+controls.relightMode = { set: syncRelightMode, def: 1 };
+controls.relightMethod = { set: syncRelightMethod, def: 0 };
+syncRelightMode(1);
+syncRelightMethod(0);
+const relightParameterSpecs = [
+  ['Strength', 'Strength', -1, 1, 0],
+  ['Radius', 'Radius', 0.02, 0.8, 0.4],
+  ['Softness', 'Softness', 0, 1, 0.5],
+  ['Warm', 'Warmth', 0, 1, 0.5],
+  ['Hue', 'Hue', -180, 180, 0],
+  ['Sat', 'Light saturation', 0, 1, 1],
+  ['Opacity', 'Opacity', 0, 1, 1],
+];
+for (let mode = 1; mode <= 4; mode++) {
+  const group = document.createElement('div');
+  group.className = 'relight-mode-settings';
+  relightModeGroups[mode] = group;
+  for (const [suffix, label, min, max, value] of relightParameterSpecs) {
+    const key = `relight${mode}${suffix}`;
+    const defaultValue = suffix === 'Warm' ? [0.5, 0, 1, 0.5][mode - 1] : value;
+    const row = slider(label, min, max, defaultValue, v => send({ [key]: v }));
+    controls[key] = { set: v => { row.set(v); state[key] = v; }, def: defaultValue };
+    group.append(row);
+  }
+  relightPanel.append(group);
+}
+syncRelightMode(1);
+relightCenterGroup = document.createElement('div');
+relightCenterGroup.className = 'relight-center-point';
+relightCenterGroup.innerHTML = '<h4>Center point</h4>';
+for (const [axis, label, value] of [['X', 'Center X', 0.5], ['Y', 'Center Y', 0.5]]) {
+  const key = `relightCenter${axis}`;
+  const row = slider(label, 0, 1, value, v => send({ [key]: v }));
+  controls[key] = { set: row.set, def: value };
+  relightCenterGroup.append(row);
+}
+relightCenterGroup.hidden = true;
+relightPanel.append(relightCenterGroup);
+syncRelightMethod(0);
+for (let point = 1; point <= 3; point++) {
+  const suffix = point === 1 ? '' : point;
+  const defaults = point === 1 ? [0.5, 0.5] : point === 2 ? [0.28, 0.5] : [0.72, 0.5];
+  for (const [axis, label, value] of [['X', 'X', defaults[0]], ['Y', 'Y', defaults[1]]]) {
+    const key = `relight${axis}${suffix}`;
+    const row = slider(`Point ${point} ${label}`, 0, 1, value, v => send({ [key]: v }));
+    relightPointRows.push({ row, point, key, value });
+    controls[key] = { set: row.set, def: value };
+    relightPanel.append(row);
+  }
+}
+syncRelightPoints = mode => {
+  const selected = Math.round(Number(mode) || 1);
+  relightPointRows.forEach(({ row, point, key, value }) => {
+    for (const input of row.querySelectorAll('input')) input.disabled = point !== selected || selected === 4;
+    row.set(state[key] ?? value);
+  });
+};
+syncRelightPoints(1);
+window.addEventListener('truescene:edit', () => syncRelightPoints(state.relightMode ?? 1));
 
 // Depth of field: AI subject detection runs after each photo loads
 box['Depth of field'].innerHTML = `<label class="row"><span>Show mask</span><input id="dofMask" type="checkbox"></label><p id="dofStatus" class="row"></p>`;
@@ -426,7 +580,8 @@ document.querySelectorAll('#tools button').forEach(b => b.onclick = () => {
   const active = window.toggleTool(b.dataset.tool);
   if (b.dataset.tool === 'gradient' && active === 'gradient') {
     controls.gradMaskOn.set(true);
-    send({ gradMaskOn: true });
+    const slotOn = gradientKeys(selectedGradient, 'On');
+    send({ gradMaskOn: true, ...(state[slotOn] ? {} : { [slotOn]: true }) });
     box['Gradient mask'].parentNode.open = true;
   }
 });
@@ -850,11 +1005,41 @@ import('./truescene-library.js').then(lib => {
   let current = null, saveTimer;
   window.onEdit = () => { if (!current) return; clearTimeout(saveTimer); const name = current; saveTimer = setTimeout(() => lib.saveEdits(name, state), 1000); };
   function applyState(p) { // reset everything to defaults, then apply the saved edits
+    p = { ...p };
+    const legacyRelightMode = Math.max(1, Math.min(4, Math.round(Number(p.relightMode) || 1)));
+    const legacyRelightTargets = legacyRelightMode === 4 ? [4] : Array.from({ length: legacyRelightMode }, (_, i) => i + 1);
+    for (const [oldKey, suffix] of [
+      ['relight', 'Strength'], ['relightSize', 'Radius'], ['relightTransition', 'Softness'],
+      ['relightWarm', 'Warm'], ['relightHue', 'Hue'], ['relightSat', 'Sat'],
+    ]) {
+      for (const mode of legacyRelightTargets) {
+        const newKey = `relight${mode}${suffix}`;
+        if (!Object.hasOwn(p, newKey) && Object.hasOwn(p, oldKey)) p[newKey] = p[oldKey];
+      }
+      delete p[oldKey];
+    }
+    for (let mode = 1; mode <= 4; mode++) {
+      const oldKey = `relight${mode}Transition`, newKey = `relight${mode}Softness`;
+      if (!Object.hasOwn(p, newKey) && Object.hasOwn(p, oldKey)) p[newKey] = p[oldKey];
+      delete p[oldKey];
+    }
+    if (Object.hasOwn(p, 'gradShape') && !Object.hasOwn(p, 'grad1Shape')) {
+      p.grad1On = true;
+      for (const [oldKey, newKey] of [
+        ['gradShape', 'grad1Shape'], ['gradInvert', 'grad1Invert'], ['gradShowMask', 'grad1Show'],
+        ['gradX1', 'grad1X1'], ['gradY1', 'grad1Y1'], ['gradX2', 'grad1X2'], ['gradY2', 'grad1Y2'],
+        ['gradExp', 'grad1Exp'], ['gradCon', 'grad1Con'], ['gradSat', 'grad1Sat'], ['gradTemp', 'grad1Temp'],
+      ]) {
+        if (Object.hasOwn(p, oldKey)) p[newKey] = p[oldKey];
+        delete p[oldKey];
+      }
+    }
     const name = current; current = null; worker.postMessage({ type: 'reset' }); for (const k in state) delete state[k];
     for (const [k, c] of Object.entries(controls)) c.set(p[k] ?? c.def);
     points.splice(0, Infinity, ...(p.points || [])); picks.splice(0, Infinity, ...(p.picks || [])); showPoints(); showPicks();
     depthPoints.splice(0, Infinity, ...(p.depthPoints || [])); showDepth();
     lensDepthPoints.splice(0, Infinity, ...(p.lensDepthPoints || [])); showLensDepth(); loaders.forEach(l => l.load(p));
+    syncGradientSlot();
     window.dispatchEvent(new Event('truescene:points'));
     const { lut, ...rest } = p; const lutReady = setLut(lut || null, false); send(rest); current = name;
     return lutReady;
@@ -1374,6 +1559,7 @@ const { start: startOverlay } = await import('./truescene-overlay.js');
 startOverlay({
   viewEl, viewport,
   state, send, getTool: () => tool,
+  getSelectedGradient: () => selectedGradient,
   getPoints: () => points,
   getDepthPoints: () => depthPoints,
   getLensDepthPoints: () => lensDepthPoints,

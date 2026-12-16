@@ -2,7 +2,7 @@
 import { parseCube } from './truescene-export.js';
 import { customPalette, extractPalette } from './truescene-palette.js';
 const clone = o => JSON.parse(JSON.stringify(o));
-const perPhoto = /^(points|picks|perspX|perspY|perspZ|crop|redEyes|depthPoints|lensDepthPoints|lensX|lensY|mbX|mbY|gradX1|gradY1|gradX2|gradY2|dofShowMask|lensShow|maskShow|gradShowMask|subjectMaskShow)$/i;
+const perPhoto = /^(points|picks|perspX|perspY|perspZ|crop|redEyes|depthPoints|lensDepthPoints|lensX|lensY|mbX|mbY|gradX1|gradY1|gradX2|gradY2|grad[1-4]X[12]|grad[1-4]Y[12]|dofShowMask|lensShow|maskShow|gradShowMask|subjectMaskShow|grad[1-4]Show)$/i;
 
 export async function createBackground(main) {
   const worker = new Worker('truescene-worker.js'), canvas = new OffscreenCanvas(1, 1);
@@ -45,7 +45,8 @@ export async function createBackground(main) {
         worker.postMessage({ type: 'reset' });
         if (lut) { const { size, data } = parseCube(await lib.readLut(lut)); worker.postMessage({ type: 'lut', size, data }, [data.buffer]); }
         // never bake the helper overlays into an export
-        worker.postMessage({ type: 'params', params: { ...params, dofShowMask: false, lensShow: false, maskShow: false, gradShowMask: false, subjectMaskShow: false } });
+        worker.postMessage({ type: 'params', params: { ...params, dofShowMask: false, lensShow: false, maskShow: false, gradShowMask: false,
+          grad1Show: false, grad2Show: false, grad3Show: false, grad4Show: false, subjectMaskShow: false } });
         let depthMask = null, subjectMask = null;
         if (choice === 'saved') {
           [depthMask, subjectMask] = await Promise.all([

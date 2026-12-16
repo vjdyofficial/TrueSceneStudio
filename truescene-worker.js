@@ -74,11 +74,25 @@ const D = {
   mbSize: 0.5,
   mbX: 0.5,
   mbY: 0.5,
-  relight: 0,
+  relightOn: true,
+  relightMode: 1,
+  relightMethod: 0,
+  relightCenterX: 0.5,
+  relightCenterY: 0.5,
   relightX: 0.5,
   relightY: 0.5,
-  relightSize: 0.4,
-  relightWarm: 0.5,
+  relightX2: 0.28,
+  relightY2: 0.5,
+  relightX3: 0.72,
+  relightY3: 0.5,
+  ...Object.fromEntries(Array.from({ length: 4 }, (_, index) => {
+    const n = index + 1;
+    const warmth = [0.5, 0, 1, 0.5][index];
+    return [
+      [`relight${n}Strength`, 0], [`relight${n}Radius`, 0.4], [`relight${n}Softness`, 0.5],
+      [`relight${n}Warm`, warmth], [`relight${n}Hue`, 0], [`relight${n}Sat`, 1], [`relight${n}Opacity`, 1],
+    ];
+  }).flat()),
   maskExp: 0,
   maskCon: 0,
   maskSat: 0,
@@ -98,17 +112,14 @@ const D = {
   backgroundSat: 0,
   backgroundTemp: 0,
   gradMaskOn: false,
-  gradInvert: false,
-  gradShowMask: false,
-  gradShape: 0,
-  gradX1: 0.2,
-  gradY1: 0.5,
-  gradX2: 0.8,
-  gradY2: 0.5,
-  gradExp: 0,
-  gradCon: 0,
-  gradSat: 0,
-  gradTemp: 0,
+  ...Object.fromEntries(Array.from({ length: 4 }, (_, index) => {
+    const n = index + 1, p = `grad${n}`;
+    return [
+      [`${p}On`, n === 1], [`${p}Invert`, false], [`${p}Show`, false], [`${p}Shape`, 0],
+      [`${p}X1`, 0.2], [`${p}Y1`, 0.5], [`${p}X2`, 0.8], [`${p}Y2`, 0.5],
+      [`${p}Exp`, 0], [`${p}Con`, 0], [`${p}Sat`, 0], [`${p}Temp`, 0],
+    ].map(([key, value]) => [key, value]);
+  }).flat()),
   duo: 0,
   duoBal: 0,
   duoCon: 0,
@@ -433,10 +444,53 @@ let brushTex = null, blankTex = null; // painted mask, and an empty 1x1 fallback
 const FX = `uniform sampler2D uSrc,uBlur,uBloomT,uHalT,uGlowT,uTexT,uDehT;uniform mat3 uH;uniform vec2 uRes;uniform vec4 uCrop;
 uniform float uSharp,uEdge,uStructure,uGlow,uTex,uGrain,uVig,uDehaze,uBloom,uHal,uHalGL,uHalDst,uHalShift,uCA,uCAFall,uCABal,uCAAna,uGrainSz,uVigSz,uVigFe,uDuo,uDuoBal,uDuoCon;uniform vec4 uRed[8];uniform sampler2D uDx;uniform float uPix,uDrama,uDramaCl,uDramaDe,uFog,uFogH,uFogPatch,uDxA,uDxMode,uDxAsp;uniform vec3 uDuoA,uDuoB;
 uniform vec3 uHalCol;uniform vec4 uSel[8],uSelA[8]; // sel: x,y,radius,active  adj: bright,contrast,sat,structure
-uniform sampler2D uBrush,uMbMask,uSubjectMask;uniform float uMbAmt,uMbMode,uMbMaskMode,uMbSamples,uMbAng,uMbSize,uRel,uRelSize,uRelWarm,uBrushOn,uMaskExp,uMaskCon,uMaskSat,uMaskTemp,uMaskShow,uSubjectMaskOn,uSubjectMaskShow,uSubjectExp,uSubjectCon,uSubjectSat,uSubjectTemp,uBackgroundExp,uBackgroundCon,uBackgroundSat,uBackgroundTemp,uGradOn,uGradInvert,uGradShow,uGradShape,uGradExp,uGradCon,uGradSat,uGradTemp;uniform vec2 uMbC,uRelC,uGradA,uGradB;
+uniform sampler2D uBrush,uMbMask,uSubjectMask;uniform float uMbAmt,uMbMode,uMbMaskMode,uMbSamples,uMbAng,uMbSize,uRelOn,uRelMethod,uBrushOn,uMaskExp,uMaskCon,uMaskSat,uMaskTemp,uMaskShow,uSubjectMaskOn,uSubjectMaskShow,uSubjectExp,uSubjectCon,uSubjectSat,uSubjectTemp,uBackgroundExp,uBackgroundCon,uBackgroundSat,uBackgroundTemp;uniform vec4 uRel1,uRel2,uRel3,uRelAmbient;uniform vec3 uRel1Color,uRel2Color,uRel3Color,uRelAmbientColor;uniform vec2 uRelCenter,uRelP1,uRelP2,uRelP3;uniform vec4 uGradOn,uGradInvert,uGradShow,uGradShape,uGradP1,uGradP2,uGradP3,uGradP4,uGradA1,uGradA2,uGradA3,uGradA4;uniform vec2 uMbC;
 float hash(vec2 p){return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453);}
 float vnoise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
  return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+1.),f.x),f.y);}
+float gradientCoverage(vec2 uv,vec4 points,float shape,float invert,vec2 aspect){
+ vec2 p=(uv-points.xy)*aspect,d=(points.zw-points.xy)*aspect;float dd=dot(d,d),t=0.;
+ if(dd>1e-6){
+  if(shape<.5)t=dot(p,d)/dd;
+  else if(shape<1.5)t=length(p)/sqrt(dd);
+  else if(shape<2.5)t=max(abs(p.x)/max(abs(d.x),1e-4),abs(p.y)/max(abs(d.y),1e-4));
+  else t=abs(dot(p,d))/dd;
+  float mask=1.-smoothstep(0.,1.,t);
+  return invert>.5?1.-mask:mask;
+ }
+ return 0.;
+}
+vec3 adjustGradient(vec3 color,float mask,vec4 adjustment){
+ vec3 adjusted=color*exp2(adjustment.x*2.);
+ adjusted=(adjusted-.5)*(1.+adjustment.y)+.5;
+ adjusted=mix(vec3(luma(adjusted)),adjusted,max(0.,1.+adjustment.z));
+ adjusted*=vec3(1.+adjustment.w*.25,1.,1.-adjustment.w*.25);
+ return mix(color,adjusted,mask);
+}
+vec3 rotateRelightHue(vec3 color,float angle){
+ float c=cos(angle),s=sin(angle);
+ mat3 yiq=mat3(.299,.596,.211,.587,-.274,-.523,.114,-.322,.312);
+ mat3 inverseYiq=mat3(1.,1.,1.,.956,-.272,-1.106,.621,-.647,1.703);
+ vec3 yiqColor=yiq*color;
+ return inverseYiq*vec3(yiqColor.x,yiqColor.y*c-yiqColor.z*s,yiqColor.y*s+yiqColor.z*c);
+}
+vec3 relightColor(float warmth,float hue,float saturation){
+ vec3 cool=vec3(.06,.18,1.),warm=vec3(1.,.08,.015);
+ vec3 light=rotateRelightHue(mix(cool,warm,clamp(warmth,0.,1.)),hue*.01745329252);
+ return mix(vec3(luma(light)),light,clamp(saturation,0.,1.));
+}
+float relightSpot(vec2 uv,vec2 center,vec2 aspect,float radius,float softness){
+ float dist=length((uv-center)*aspect);
+ float edge=max(radius*clamp(softness,0.,1.),.001);
+ return 1.-smoothstep(max(0.,radius-edge),radius,dist);
+}
+float relightCenterField(vec2 uv,vec2 center,vec2 aspect,float radius,float softness){
+ float frameRadius=length(vec2(aspect.x*.5,.5));
+ float range=frameRadius*mix(.35,1.25,clamp(radius,0.,1.));
+ float dist=length((uv-center)*aspect);
+ float edge=max(range*clamp(softness,0.,1.),.001);
+ return 1.-smoothstep(max(0.,range-edge),range,dist);
+}
 void main(){
  vec3 q=uH*vec3(v*2.-1.,1.);vec2 uv=q.xy/q.z*.5+.5;
  if(any(lessThan(uv,vec2(0)))||any(greaterThan(uv,vec2(1)))){o=vec4(0,0,0,1);return;}
@@ -474,12 +528,26 @@ void main(){
    float selected=uMbMaskMode<1.5?background:1.-background;
    c=mix(c,blurred,selected);
   }else c=blurred;}
- if(uRel!=0.){ // relight: a soft light around a movable center
-  vec2 d=(uv-uRelC)*asp;float dist=length(d);
-  float w=1.-smoothstep(uRelSize*.15,uRelSize,dist),core=exp(-dist*dist/max(uRelSize*uRelSize*.08,1e-4));
-  vec3 warm=mix(vec3(1.,.92,.8),vec3(1.,.78,.55),clamp(uRelWarm,0.,1.));
-  vec3 light=mix(vec3(.72,.84,1.),warm,clamp(uRelWarm*.5+.5,0.,1.))*(w*.45+core*.9);
-  c+=light*max(uRel,0.)*1.2;c*=1.-max(-uRel,0.)*w*.7;}
+ if(uRelOn>.5){
+  float a1=relightSpot(uv,uRelP1,asp,uRel1.y,uRel1.z);
+  float a2=relightSpot(uv,uRelP2,asp,uRel2.y,uRel2.z);
+  float a3=relightSpot(uv,uRelP3,asp,uRel3.y,uRel3.z);
+  if(uRelMethod>.5){
+   a1=.25+.75*max(a1,relightCenterField(uv,uRelCenter,asp,uRel1.y,uRel1.z));
+   a2=.25+.75*max(a2,relightCenterField(uv,uRelCenter,asp,uRel2.y,uRel2.z));
+   a3=.25+.75*max(a3,relightCenterField(uv,uRelCenter,asp,uRel3.y,uRel3.z));
+  }
+  vec3 light1=relightColor(uRel1.w,uRel1Color.x,uRel1Color.y);
+  vec3 light2=relightColor(uRel2.w,uRel2Color.x,uRel2Color.y);
+  vec3 light3=relightColor(uRel3.w,uRel3Color.x,uRel3Color.y);
+  c+=light1*max(uRel1.x,0.)*a1*uRel1Color.z*1.2;c*=1.-max(-uRel1.x,0.)*a1*uRel1Color.z*.7;
+  c+=light2*max(uRel2.x,0.)*a2*uRel2Color.z*1.2;c*=1.-max(-uRel2.x,0.)*a2*uRel2Color.z*.7;
+  c+=light3*max(uRel3.x,0.)*a3*uRel3Color.z*1.2;c*=1.-max(-uRel3.x,0.)*a3*uRel3Color.z*.7;
+  vec3 ambient=relightColor(uRelAmbient.w,uRelAmbientColor.x,uRelAmbientColor.y);
+  float ambientAmount=.25+.75*relightCenterField(uv,uRelCenter,asp,uRelAmbient.y,uRelAmbient.z);
+  c+=ambient*max(uRelAmbient.x,0.)*ambientAmount*uRelAmbientColor.z*.9;
+  c*=1.-max(-uRelAmbient.x,0.)*ambientAmount*uRelAmbientColor.z*.7;
+ }
  c+=texture(uBloomT,uv).rgb*uBloom*2.;
  float hd=1.-smoothstep(uHalDst-.15,uHalDst+.15,luma(c));   // tones that receive halation
  c+=uHalCol*(luma(texture(uHalT,uv).rgb)*hd+uHalShift*.1)*uHal*3.*mix(.4+1.2*hash(uv*uRes+7.),1.,uHalGL);
@@ -498,30 +566,16 @@ void main(){
   float f=uFog*(1.-smoothstep(uFogH-.3,uFogH+.3,uv.y))*(1.-uFogPatch*n);c=mix(c,vec3(.82,.85,.88),f);}
  c=mix(c,mix(uDuoA,uDuoB,clamp((luma(c)-.5)*(1.+uDuoCon*2.)+.5+uDuoBal*.5,0.,1.)),uDuo);
  vec2 maskUv=uCrop.xy+uv*(1.-uCrop.zw);
- float brush=texture(uBrush,maskUv).r,grad=0.;
- if(uGradOn>.5){
-  vec2 asp=vec2(uRes.x/uRes.y,1.),p=(uv-uGradA)*asp,d=(uGradB-uGradA)*asp;
-  float dd=dot(d,d),t=0.;
-  if(dd>1e-6){
-   if(uGradShape<.5)t=dot(p,d)/dd;
-   else if(uGradShape<1.5)t=length(p)/sqrt(dd);
-   else if(uGradShape<2.5)t=max(abs(p.x)/max(abs(d.x),1e-4),abs(p.y)/max(abs(d.y),1e-4));
-   else t=abs(dot(p,d))/dd;
-   grad=1.-smoothstep(0.,1.,t);
-  }
-  if(uGradInvert>.5)grad=1.-grad;
- }
+ float brush=texture(uBrush,maskUv).r;
  if(uBrushOn>0.){ // Brush Mask adjustments remain independent
   vec3 mc=c*exp2(uMaskExp*2.);
   mc=(mc-.5)*(1.+uMaskCon)+.5;mc=mix(mc,vec3(luma(mc)),1.+uMaskSat);
   mc*=vec3(1.+uMaskTemp*.25,1.,1.-uMaskTemp*.25);
   c=mix(c,mc,brush);}
- if(uGradOn>.5){ // Gradient Mask adjustments are independent of Brush Mask
-  vec3 mc=c*exp2(uGradExp*2.);
-  mc=(mc-.5)*(1.+uGradCon)+.5;
-  mc=mix(vec3(luma(mc)),mc,max(0.,1.+uGradSat));
-  mc*=vec3(1.+uGradTemp*.25,1.,1.-uGradTemp*.25);
-  c=mix(c,mc,grad);}
+ if(uGradOn.x>.5){float m=gradientCoverage(uv,uGradP1,uGradShape.x,uGradInvert.x,asp);c=adjustGradient(c,m,uGradA1);if(uGradShow.x>.5)c=mix(c,vec3(.2,.8,.45),m*.6);}
+ if(uGradOn.y>.5){float m=gradientCoverage(uv,uGradP2,uGradShape.y,uGradInvert.y,asp);c=adjustGradient(c,m,uGradA2);if(uGradShow.y>.5)c=mix(c,vec3(.45,.75,1.),m*.6);}
+ if(uGradOn.z>.5){float m=gradientCoverage(uv,uGradP3,uGradShape.z,uGradInvert.z,asp);c=adjustGradient(c,m,uGradA3);if(uGradShow.z>.5)c=mix(c,vec3(1.,.65,.3),m*.6);}
+ if(uGradOn.w>.5){float m=gradientCoverage(uv,uGradP4,uGradShape.w,uGradInvert.w,asp);c=adjustGradient(c,m,uGradA4);if(uGradShow.w>.5)c=mix(c,vec3(.85,.45,.95),m*.6);}
  if(uSubjectMaskOn>.5){
   float subject=1.-texture(uSubjectMask,uv).r;
   vec3 sm=c*exp2(uSubjectExp*2.);sm=(sm-.5)*(1.+uSubjectCon)+.5;
@@ -532,7 +586,6 @@ void main(){
   if(uSubjectMaskShow>.5)c=mix(c,vec3(.95,.45,.12),subject*.55);
  }
  if(uMaskShow>.5) c=mix(c,vec3(.2,.6,1.),brush*.6);
- if(uGradShow>.5) c=mix(c,vec3(.2,.8,.45),grad*.6);
  c*=max(0.,1.+uVig*smoothstep(uVigSz,uVigSz+uVigFe+1e-3,length(r)*1.414));
  c+=(hash(floor(uv*uRes/uGrainSz))-.5)*uGrain*.15;
  o=vec4(clamp(c,0.,1.),1);}`;
@@ -1142,17 +1195,34 @@ function render() {
       uMbSamples: maskPainting ? 2 : 8,
       uMbAng: P.mbAngle, uMbSize: P.mbSize,
       uMbC: [P.mbX, 1 - P.mbY],
-      uRel: P.relight, uRelC: [P.relightX, 1 - P.relightY], uRelSize: P.relightSize, uRelWarm: P.relightWarm,
+      uRelOn: P.relightOn ? 1 : 0, uRelMethod: P.relightMethod,
+      uRelCenter: [P.relightCenterX, 1 - P.relightCenterY],
+      uRelP1: [P.relightX, 1 - P.relightY], uRelP2: [P.relightX2, 1 - P.relightY2], uRelP3: [P.relightX3, 1 - P.relightY3],
+      uRel1: [P.relight1Strength, P.relight1Radius, P.relight1Softness, P.relight1Warm],
+      uRel2: [P.relight2Strength, P.relight2Radius, P.relight2Softness, P.relight2Warm],
+      uRel3: [P.relight3Strength, P.relight3Radius, P.relight3Softness, P.relight3Warm],
+      uRelAmbient: [P.relight4Strength, P.relight4Radius, P.relight4Softness, P.relight4Warm],
+      uRel1Color: [P.relight1Hue, P.relight1Sat, P.relight1Opacity], uRel2Color: [P.relight2Hue, P.relight2Sat, P.relight2Opacity],
+      uRel3Color: [P.relight3Hue, P.relight3Sat, P.relight3Opacity],
+      uRelAmbientColor: [P.relight4Hue, P.relight4Sat, P.relight4Opacity],
       uSubjectMaskOn: hasSubjectMask && P.subjectMaskOn ? 1 : 0,
       uSubjectMaskShow: hasSubjectMask && P.subjectMaskShow ? 1 : 0,
       uSubjectExp: P.subjectExp, uSubjectCon: P.subjectCon, uSubjectSat: P.subjectSat, uSubjectTemp: P.subjectTemp,
       uBackgroundExp: P.backgroundExp, uBackgroundCon: P.backgroundCon, uBackgroundSat: P.backgroundSat, uBackgroundTemp: P.backgroundTemp,
       uBrushOn: brushTex ? 1 : 0, uMaskExp: P.maskExp, uMaskCon: P.maskCon, uMaskSat: P.maskSat,
       uMaskTemp: P.maskTemp, uMaskShow: P.maskShow ? 1 : 0,
-      uGradOn: P.gradMaskOn ? 1 : 0, uGradInvert: P.gradInvert ? 1 : 0,
-      uGradShow: P.gradShowMask ? 1 : 0, uGradShape: P.gradShape,
-      uGradExp: P.gradExp, uGradCon: P.gradCon, uGradSat: P.gradSat, uGradTemp: P.gradTemp,
-      uGradA: [P.gradX1, 1 - P.gradY1], uGradB: [P.gradX2, 1 - P.gradY2],
+      uGradOn: [1, 2, 3, 4].map(n => P.gradMaskOn && P[`grad${n}On`] ? 1 : 0),
+      uGradInvert: [1, 2, 3, 4].map(n => P[`grad${n}Invert`] ? 1 : 0),
+      uGradShow: [1, 2, 3, 4].map(n => P[`grad${n}Show`] ? 1 : 0),
+      uGradShape: [1, 2, 3, 4].map(n => P[`grad${n}Shape`]),
+      uGradP1: [P.grad1X1, 1 - P.grad1Y1, P.grad1X2, 1 - P.grad1Y2],
+      uGradP2: [P.grad2X1, 1 - P.grad2Y1, P.grad2X2, 1 - P.grad2Y2],
+      uGradP3: [P.grad3X1, 1 - P.grad3Y1, P.grad3X2, 1 - P.grad3Y2],
+      uGradP4: [P.grad4X1, 1 - P.grad4Y1, P.grad4X2, 1 - P.grad4Y2],
+      uGradA1: [P.grad1Exp, P.grad1Con, P.grad1Sat, P.grad1Temp],
+      uGradA2: [P.grad2Exp, P.grad2Con, P.grad2Sat, P.grad2Temp],
+      uGradA3: [P.grad3Exp, P.grad3Con, P.grad3Sat, P.grad3Temp],
+      uGradA4: [P.grad4Exp, P.grad4Con, P.grad4Sat, P.grad4Temp],
       uDuoA: rgb(P.duoShadow), uDuoB: rgb(P.duoHigh),
       uVig: P.vignette,
       uDehaze: P.dehaze,

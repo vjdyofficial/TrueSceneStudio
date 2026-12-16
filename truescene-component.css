@@ -1089,6 +1089,29 @@ select:open::picker-icon {
   flex: none;
 }
 
+.gradient-mask-tabs,
+.relight-modes,
+.relight-methods {
+  display: flex;
+  gap: 6px;
+  margin: 6px 0 10px;
+}
+
+.gradient-mask-tabs .tab,
+.relight-modes .tab,
+.relight-methods .tab {
+  flex: 1;
+  min-height: 34px;
+}
+
+.gradient-mask-tabs .tab.active,
+.relight-modes .tab.active,
+.relight-methods .tab.active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--panel);
+}
+
 .preset-preview {
   flex: none;
   width: 56px;
