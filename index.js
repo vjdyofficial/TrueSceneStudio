@@ -67,7 +67,7 @@ ipcRenderer.on("openprevious", (event) => {
 });
 
 ipcRenderer.on("removeprevious", (event) => {
-  localStorage.clear("SRC_PREVIOUS");
+  localStorage.removeItem("SRC_PREVIOUS");
 });
 
 ipcRenderer.on("closefile", (event) => {
