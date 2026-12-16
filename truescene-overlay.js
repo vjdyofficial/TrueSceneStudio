@@ -1,6 +1,7 @@
 
 // Viewport guides and point markers. Preview-only: this canvas is never captured
 // for exports (see truescene-export.js) and is hidden when printing.
+import { createPerspectiveTransform } from './truescene-perspective.js';
 
 const KEY = 'truescene.guides';
 
@@ -140,6 +141,13 @@ export function start({
 
     const w = v.width;
     const h = v.height;
+    const perspective = createPerspectiveTransform(state, w / h);
+    const projectPoint = (sx, sy) => {
+      const point = perspective.sourceToOutput(sx, sy);
+      return Number.isFinite(point.x) && Number.isFinite(point.y)
+        ? { x: x + point.x * w, y: y + point.y * h }
+        : null;
+    };
 
     ctx.save();
 
@@ -151,6 +159,28 @@ export function start({
       viewport.clientHeight
     );
     ctx.clip();
+
+    const perspectiveActive = ['perspX', 'perspY', 'perspZ', 'horizontal', 'vertical', 'rotate', 'skew']
+      .some(key => Math.abs(Number(state?.[key]) || 0) > 1e-5)
+      || (Number.isFinite(state?.scale) && Math.abs(state.scale - 1) > 1e-5);
+    if (perspectiveActive) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(x, y, w, h);
+      ctx.clip();
+      const corners = [[0, 0], [1, 0], [1, 1], [0, 1]].map(([sx, sy]) => projectPoint(sx, sy));
+      if (corners.every(Boolean)) {
+        ctx.beginPath();
+        ctx.moveTo(corners[0].x, corners[0].y);
+        for (const point of corners.slice(1)) ctx.lineTo(point.x, point.y);
+        ctx.closePath();
+        stroke('rgba(0,0,0,.7)', 3);
+        ctx.stroke();
+        stroke('rgba(255,255,255,.9)', 1);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
 
     // ---- Composition grids ----
 
@@ -415,6 +445,10 @@ export function start({
     }
 
     // ---- Point markers ----
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(x, y, w, h);
+    ctx.clip();
 
     const dot = (cx, cy, fill) => {
       ctx.beginPath();
@@ -454,6 +488,45 @@ export function start({
         ctx.stroke();
       }
     };
+    const photoPath = (points, color, width, dash = [], close = false) => {
+      const projected = points.map(([sx, sy]) => projectPoint(sx, sy));
+      if (!projected.length || projected.some(point => !point)) return;
+      ctx.beginPath();
+      ctx.moveTo(projected[0].x, projected[0].y);
+      for (const point of projected.slice(1)) ctx.lineTo(point.x, point.y);
+      if (close) ctx.closePath();
+      stroke('rgba(0,0,0,.65)', width + 2, dash);
+      ctx.stroke();
+      stroke(color, width, dash);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    };
+    const photoLine = (ax, ay, bx, by, color, width, dash = []) => {
+      const points = Array.from({ length: 25 }, (_, i) => {
+        const t = i / 24;
+        return [ax + (bx - ax) * t, ay + (by - ay) * t];
+      });
+      photoPath(points, color, width, dash);
+    };
+    const photoRing = (sx, sy, radius, color) => {
+      const points = Array.from({ length: 49 }, (_, i) => {
+        const angle = i / 48 * Math.PI * 2;
+        return [sx + Math.cos(angle) * radius / w, sy + Math.sin(angle) * radius / h];
+      });
+      photoPath(points, color, 1.5, [], true);
+    };
+    const photoEllipse = (sx, sy, rx, ry, angle, color, width, dash = []) => {
+      const ca = Math.cos(angle), sa = Math.sin(angle);
+      const points = Array.from({ length: 49 }, (_, i) => {
+        const t = i / 48 * Math.PI * 2, px = Math.cos(t) * rx, py = Math.sin(t) * ry;
+        return [sx + (px * ca - py * sa) / w, sy + (px * sa + py * ca) / h];
+      });
+      photoPath(points, color, width, dash, true);
+    };
+    const photoHandle = (sx, sy, color) => {
+      const point = projectPoint(sx, sy);
+      if (point) handle(point.x, point.y, color);
+    };
 
     // Selective points: red.
     // Depth points: green.
@@ -462,12 +535,10 @@ export function start({
     // red-eye spots (shown while the Red eye panel is open)
     for (const eye of window.redEyeRings?.() || []) {
       if (!Number.isFinite(eye.x) || !Number.isFinite(eye.y)) continue;
-
-      const cx = x + eye.x * w;
-      const cy = y + eye.y * h;
-
-      ring(cx, cy, Math.max(4, eye.r * h), '#e5484d');
-      dot(cx, cy, '#e5484d');
+      const point = projectPoint(eye.x, eye.y);
+      if (!point) continue;
+      photoRing(eye.x, eye.y, Math.max(4, eye.r * h), '#e5484d');
+      dot(point.x, point.y, '#e5484d');
     }
 
     for (const point of getPoints?.() || []) {
@@ -476,18 +547,10 @@ export function start({
         !Number.isFinite(point.y)
       ) continue;
 
-      ring(
-        x + point.x * w,
-        y + point.y * h,
-        (point.r || 0.15) * h,
-        '#e5484d'
-      );
-
-      dot(
-        x + point.x * w,
-        y + point.y * h,
-        '#e5484d'
-      );
+      const projected = projectPoint(point.x, point.y);
+      if (!projected) continue;
+      photoRing(point.x, point.y, (point.r || 0.15) * h, '#e5484d');
+      dot(projected.x, projected.y, '#e5484d');
     }
 
     for (const point of getDepthPoints?.() || []) {
@@ -496,24 +559,18 @@ export function start({
         !Number.isFinite(point.y)
       ) continue;
 
-      ring(
-        x + point.x * w,
-        y + point.y * h,
-        (point.range || 0.2) * h,
-        '#3cb371'
-      );
-
-      dot(
-        x + point.x * w,
-        y + point.y * h,
-        '#3cb371'
-      );
+      const projected = projectPoint(point.x, point.y);
+      if (!projected) continue;
+      photoRing(point.x, point.y, (point.range || 0.2) * h, '#3cb371');
+      dot(projected.x, projected.y, '#3cb371');
     }
 
     for (const point of getLensDepthPoints?.() || []) {
       if (!Number.isFinite(point.x) || !Number.isFinite(point.y)) continue;
-      ring(x + point.x * w, y + point.y * h, 0.2 * h, '#64b5f6');
-      dot(x + point.x * w, y + point.y * h, '#64b5f6');
+      const projected = projectPoint(point.x, point.y);
+      if (!projected) continue;
+      photoRing(point.x, point.y, 0.2 * h, '#64b5f6');
+      dot(projected.x, projected.y, '#64b5f6');
     }
 
     const handle = (cx, cy, color) => {
@@ -527,33 +584,25 @@ export function start({
       for (let n = 1; n <= 4; n++) {
         if (!state[`grad${n}On`]) continue;
         const color = colors[n - 1], selected = n === (getSelectedGradient?.() || 1);
-        const ax = x + (state[`grad${n}X1`] ?? 0.2) * w, ay = y + (state[`grad${n}Y1`] ?? 0.5) * h;
-        const bx = x + (state[`grad${n}X2`] ?? 0.8) * w, by = y + (state[`grad${n}Y2`] ?? 0.5) * h;
+        const ax = state[`grad${n}X1`] ?? 0.2, ay = state[`grad${n}Y1`] ?? 0.5;
+        const bx = state[`grad${n}X2`] ?? 0.8, by = state[`grad${n}Y2`] ?? 0.5;
         const dx = bx - ax, dy = by - ay, shape = +(state[`grad${n}Shape`] ?? 0);
-        ctx.setLineDash([6, 4]); stroke('rgba(0,0,0,.7)', selected ? 4 : 3);
+        const dash = [6, 4], width = selected ? 2 : 1.5;
         if (shape === 1) {
-          ctx.beginPath(); ctx.arc(ax, ay, Math.max(4, Math.hypot(dx, dy)), 0, Math.PI * 2); ctx.stroke();
-          line(ax, ay, bx, by);
-        } else if (shape === 2)
-          ctx.strokeRect(ax - Math.abs(dx), ay - Math.abs(dy), Math.abs(dx) * 2, Math.abs(dy) * 2);
+          photoRing(ax, ay, Math.max(4, Math.hypot(dx * w, dy * h)), color);
+          photoLine(ax, ay, bx, by, color, width, dash);
+        } else if (shape === 2) {
+          const left = ax - Math.abs(dx), right = ax + Math.abs(dx);
+          const top = ay - Math.abs(dy), bottom = ay + Math.abs(dy);
+          photoPath([[left, top], [right, top], [right, bottom], [left, bottom], [left, top]], color, width, dash);
+        }
         else if (shape === 3) {
-          line(ax - dx, ay - dy, ax + dx, ay + dy);
-          line(ax, ay, bx, by);
-        } else line(ax, ay, bx, by);
-        stroke(color, selected ? 2 : 1.5);
-        if (shape === 1) {
-          ctx.beginPath(); ctx.arc(ax, ay, Math.max(4, Math.hypot(dx, dy)), 0, Math.PI * 2); ctx.stroke();
-          line(ax, ay, bx, by);
-        } else if (shape === 2)
-          ctx.strokeRect(ax - Math.abs(dx), ay - Math.abs(dy), Math.abs(dx) * 2, Math.abs(dy) * 2);
-        else if (shape === 3) {
-          line(ax - dx, ay - dy, ax + dx, ay + dy);
-          line(ax, ay, bx, by);
-        } else line(ax, ay, bx, by);
-        ctx.setLineDash([]);
+          photoLine(ax - dx, ay - dy, ax + dx, ay + dy, color, width, dash);
+          photoLine(ax, ay, bx, by, color, width, dash);
+        } else photoLine(ax, ay, bx, by, color, width, dash);
         if (selected) {
-          handle(ax, ay, color); handle(bx, by, color);
-          handle((ax + bx) / 2, (ay + by) / 2, '#fff');
+          photoHandle(ax, ay, color); photoHandle(bx, by, color);
+          photoHandle((ax + bx) / 2, (ay + by) / 2, '#fff');
         }
       }
     }
@@ -561,14 +610,16 @@ export function start({
     if (relightDetails?.open && state?.relightOn !== false) {
       const colors = ['#e5e7eb', '#125cff', '#ef3434'];
       for (let i = 0; i < 3; i++) {
-        const point = relightPoint(i), cx = x + point.x * w, cy = y + point.y * h;
+        const point = relightPoint(i), projected = projectPoint(point.x, point.y);
+        if (!projected) continue;
+        const { x: cx, y: cy } = projected;
         const color = colors[i];
         const radius = (state?.[`relight${i + 1}Radius`] ?? 0.4) * h;
         const softness = state?.[`relight${i + 1}Softness`] ?? 0.5;
-        ring(cx, cy, Math.max(5, radius), color);
+        photoRing(point.x, point.y, Math.max(5, radius), color);
         if (Number(state?.relightMode) === i + 1) ring(cx, cy, 17, '#fff');
         const inner = radius * (1 - softness);
-        if (inner > 4) ring(cx, cy, inner, color);
+        if (inner > 4) photoRing(point.x, point.y, inner, color);
         ctx.beginPath(); ctx.arc(cx, cy, 13, 0, Math.PI * 2);
         ctx.fillStyle = '#111'; ctx.fill();
         ctx.beginPath(); ctx.arc(cx, cy, 10, 0, Math.PI * 2);
@@ -580,45 +631,48 @@ export function start({
         ctx.fillText(String(i + 1), cx, cy);
       }
       if (Number(state?.relightMethod) === 1) {
-        const cx = x + (state?.relightCenterX ?? 0.5) * w;
-        const cy = y + (state?.relightCenterY ?? 0.5) * h;
-        ring(cx, cy, 15, '#fff');
-        ring(cx, cy, 7, '#fff');
-        ctx.fillStyle = '#fff'; ctx.font = 'bold 10px system-ui, sans-serif';
-        ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-        ctx.fillText('C', cx, cy);
+        const point = { x: state?.relightCenterX ?? 0.5, y: state?.relightCenterY ?? 0.5 };
+        const center = projectPoint(point.x, point.y);
+        if (center) {
+          const cx = center.x, cy = center.y;
+          ring(cx, cy, 15, '#fff');
+          ring(cx, cy, 7, '#fff');
+          ctx.fillStyle = '#fff'; ctx.font = 'bold 10px system-ui, sans-serif';
+          ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+          ctx.fillText('C', cx, cy);
+        }
       }
     }
 
     if (tool === 'lens' || state?.lensShow) {
-      const cx = x + (state?.lensX ?? 0.5) * w, cy = y + (state?.lensY ?? 0.5) * h;
+      const sx = state?.lensX ?? 0.5, sy = state?.lensY ?? 0.5;
+      const center = projectPoint(sx, sy);
       const size = state?.lensSize ?? 0.15, ratio = state?.lensRatio ?? 1.5;
       const angle = (state?.lensAngle ?? 0) * Math.PI / 180;
-      if ((state?.lensMode ?? 1) < 0.5) {
+      if (center && (state?.lensMode ?? 1) < 0.5) {
         const nx = Math.sin(angle), ny = Math.cos(angle), tx = Math.cos(angle), ty = -Math.sin(angle);
-        const length = Math.hypot(w, h);
+        const length = Math.hypot(w, h), dx = nx * size * h, dy = ny * size * h;
         for (const d of [size, size + (state?.lensTrans ?? 0.25)]) {
           const ox = nx * d * h, oy = ny * d * h;
-          ctx.setLineDash([6, 4]); stroke('rgba(0,0,0,.7)', 4); line(cx + ox - tx * length, cy + oy - ty * length, cx + ox + tx * length, cy + oy + ty * length);
-          stroke('#f6c85f', 2); line(cx + ox - tx * length, cy + oy - ty * length, cx + ox + tx * length, cy + oy + ty * length);
+          photoLine(sx + (ox - tx * length) / w, sy + (oy - ty * length) / h,
+            sx + (ox + tx * length) / w, sy + (oy + ty * length) / h, '#f6c85f', 2, [6, 4]);
         }
-        ctx.setLineDash([]); handle(cx, cy, '#f6c85f');
-        handle(cx + nx * size * h, cy + ny * size * h, '#f6c85f');
-        handle(cx + tx * 26, cy + ty * 26, '#f6c85f');
-      } else {
+        handle(center.x, center.y, '#f6c85f');
+        photoHandle(sx + nx * size * h / w, sy + ny * size, '#f6c85f');
+        photoHandle(sx + tx * 26 / w, sy + ty * 26 / h, '#f6c85f');
+      } else if (center) {
         const rx = Math.max(8, size * ratio * h), ry = Math.max(8, size * h);
-        ctx.save(); ctx.translate(cx, cy); ctx.rotate(angle);
-        ctx.setLineDash([6, 4]); stroke('rgba(0,0,0,.7)', 4); ctx.beginPath(); ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2); ctx.stroke();
-        stroke('#f6c85f', 2); ctx.beginPath(); ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2); ctx.stroke();
-        ctx.setLineDash([]); ctx.restore();
-        handle(cx, cy, '#f6c85f');
-        handle(cx + Math.cos(angle) * rx, cy + Math.sin(angle) * rx, '#f6c85f');
-        handle(cx - Math.sin(angle) * ry, cy + Math.cos(angle) * ry, '#f6c85f');
+        photoEllipse(sx, sy, rx, ry, angle, '#f6c85f', 2, [6, 4]);
+        handle(center.x, center.y, '#f6c85f');
+        photoHandle(sx + Math.cos(angle) * rx / w, sy + Math.sin(angle) * rx / h, '#f6c85f');
+        photoHandle(sx - Math.sin(angle) * ry / w, sy + Math.cos(angle) * ry / h, '#f6c85f');
         const rotationAngle = angle - Math.PI / 4;
-        handle(cx + Math.cos(rotationAngle) * (rx + 16), cy + Math.sin(rotationAngle) * (ry + 16), '#f6c85f');
+        photoHandle(sx + Math.cos(rotationAngle) * (rx + 16) / w,
+          sy + Math.sin(rotationAngle) * (ry + 16) / h, '#f6c85f');
       }
     }
 
+    ctx.restore();
     ctx.restore();
   }
 
@@ -629,6 +683,23 @@ export function start({
       y: Math.min(1, Math.max(0, (e.clientY - r.top) / r.height)), r };
   };
   const distance = (a, b, r) => Math.hypot((a.x - b.x) * r.width, (a.y - b.y) * r.height);
+  const transform = () => {
+    const r = viewEl.getBoundingClientRect();
+    return createPerspectiveTransform(state, r.width / Math.max(1, r.height));
+  };
+  const sourcePoint = screen => {
+    const point = transform().outputToSource(screen.x, screen.y);
+    return {
+      x: Math.min(1, Math.max(0, point.x)),
+      y: Math.min(1, Math.max(0, point.y)),
+      r: screen.r,
+    };
+  };
+  const projectedDistance = (screen, photo, rect) => {
+    const point = transform().sourceToOutput(photo.x, photo.y);
+    return Number.isFinite(point.x) && Number.isFinite(point.y)
+      ? distance(screen, point, rect) : Infinity;
+  };
   const relightPoint = index => {
     const suffix = index === 0 ? '' : index + 1;
     const defaults = [[0.5, 0.5], [0.28, 0.5], [0.72, 0.5]][index];
@@ -640,7 +711,7 @@ export function start({
   const relightPreviewActive = () => relightDetails?.open && state?.relightOn !== false;
   viewport.addEventListener('pointerdown', e => {
     if (e.button !== 0 || !send) return;
-    const p = norm(e), tool = getTool?.(), r = p.r;
+    const screen = norm(e), p = sourcePoint(screen), tool = getTool?.(), r = screen.r;
     if (!r.width || !r.height) return;
     if (tool === 'gradient' && state?.gradMaskOn) {
       const slot = getSelectedGradient?.() || 1;
@@ -648,7 +719,8 @@ export function start({
       const a = { x: state[`grad${slot}X1`] ?? 0.2, y: state[`grad${slot}Y1`] ?? 0.5 };
       const b = { x: state[`grad${slot}X2`] ?? 0.8, y: state[`grad${slot}Y2`] ?? 0.5 };
       const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
-      const da = distance(p, a, r), db = distance(p, b, r), dm = distance(p, mid, r);
+      const da = projectedDistance(screen, a, r), db = projectedDistance(screen, b, r),
+        dm = projectedDistance(screen, mid, r);
       const near = Math.min(da, db, dm);
       if (near > 14) return;
       editDrag = { type: near === da ? 'gradient-start' : near === db ? 'gradient-end' : 'gradient-move',
@@ -669,7 +741,7 @@ export function start({
           y: cy + Math.sin(angle - Math.PI / 4) * (ry + 16) / r.height };
       const handles = [['lens-center', center], [linear ? 'lens-size' : 'lens-ratio', right],
         ...linear ? [] : [['lens-size', bottom]], ['lens-angle', rotation]]
-        .map(([type, q]) => ({ type, d: distance(p, q, r) })).sort((a, b) => a.d - b.d);
+        .map(([type, q]) => ({ type, d: projectedDistance(screen, q, r) })).sort((a, b) => a.d - b.d);
       if (handles[0].d > 14) return;
       editDrag = { type: handles[0].type };
       suppressLensClick = true;
@@ -682,11 +754,11 @@ export function start({
     } else if (!tool && relightPreviewActive()) {
       if (Number(state.relightMethod) === 1) {
         const center = { x: state.relightCenterX ?? 0.5, y: state.relightCenterY ?? 0.5 };
-        if (distance(p, center, r) <= 14) editDrag = { type: 'relight-center' };
+        if (projectedDistance(screen, center, r) <= 14) editDrag = { type: 'relight-center' };
       }
       if (!editDrag) {
         const points = Array.from({ length: 3 }, (_, index) => relightPoint(index));
-        const nearest = points.map((point, index) => ({ index, distance: distance(p, point, r) }))
+        const nearest = points.map((point, index) => ({ index, distance: projectedDistance(screen, point, r) }))
           .sort((a, b) => a.distance - b.distance)[0];
         if (nearest.distance > 14) return;
         editDrag = { type: 'relight-point', point: nearest.index };
@@ -697,7 +769,7 @@ export function start({
   viewport.addEventListener('pointermove', e => {
     if (!editDrag || !send) return;
     e.stopPropagation();
-    const p = norm(e);
+    const p = sourcePoint(norm(e));
     if (editDrag.type === 'relight-center') {
       send({ relightCenterX: p.x, relightCenterY: p.y });
     } else if (editDrag.type === 'relight-point') {

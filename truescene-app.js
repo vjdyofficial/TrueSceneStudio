@@ -56,7 +56,11 @@ export function start(worker) {
     d.innerHTML = `<form method="dialog" class="ts-head"><h3>${title}</h3><button class="transparent_button"><img src="icons/monosource/close.svg" class="tint"></button></form>`;
     document.body.append(d); return d;
   };
-  const show = d => { document.querySelectorAll('dialog.ts[open]').forEach(x => x.close()); d.showModal(); };
+  const show = d => {
+    if (document.querySelector('dialog.ts[open]')) return false;
+    d.showModal();
+    return true;
+  };
 
   // ---- Export dialog: reuses the existing export panel ----
   const ex = $('exSave').closest('details'), exDlg = dialog('Export');
@@ -208,7 +212,7 @@ export function start(worker) {
     }
   };
   renderQueue();
-  const queueExport = () => { fillAdjust(); show(queueDlg); };
+  const queueExport = () => { if (show(queueDlg)) fillAdjust(); };
   $('exQueue').onclick = queueExport;
 
   const fields = [...ex.querySelectorAll('input[id]:not([type=file]), select[id]')];
@@ -216,7 +220,7 @@ export function start(worker) {
   ex.dispatchEvent(new Event('change'));
   ex.addEventListener('change', () => { for (const f of fields) S.export[f.id] = f.type === 'checkbox' ? f.checked : f.value; save(); });
   exDlg.addEventListener('close', () => ex.open = false);
-  const exportCopy = () => { show(exDlg); ex.open = true; };
+  const exportCopy = () => { if (show(exDlg)) ex.open = true; };
 
   // ---- Settings dialog ----
   const set = dialog('Settings');

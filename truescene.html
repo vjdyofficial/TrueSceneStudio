@@ -222,6 +222,8 @@ const PANELS = {
   'Color Palette': [],
   Selective: [],
   Detail: [['sharpen','Sharpen / blur',-1,1],['sharpenEdges','Sharpen edges',0,1],['structure','Structure',0,1]],
+  Perspective: [['perspX','X position'],['perspY','Y position'],['perspZ','Z position'],['vertical','Vertical tilt'],['horizontal','Horizontal tilt'],
+    ['rotate','Rotate',-45,45],['skew','Skew'],['scale','Scale',.5,2,1]],
   Effects: [
     ['noise','Noise reduction',0,1,0,'Noise reduction'], ['noiseColor','Color noise',0,1,.5],
     ['glow','Glow',0,1,0,'Glow'], ['glowSize','Size',0,1,.5],
@@ -235,20 +237,19 @@ const PANELS = {
   'Gradient Map': [['duo','Mix',0,1,0],['duoBal','Balance',-1,1,0],['duoCon','Contrast',0,1,0]],
   'Double exposure': [['dx','Strength',0,1,0]],
   'Brush mask': [],
-  'Subject mask': { bypass: 'subjectMask', s: [['subjectNear','Near',0,1,0],['subjectFar','Far',0,1,1],['subjectSens','Depth sensitivity',0,1,.5]] },
+  'Subject mask': { bypass: 'subjectMask', s: [['subjectNear','Near',0,1,0],['subjectFar','Far',0,1,1],['subjectSens','Depth sensitivity',0,1,.5],
+    ['subjectMaskFeather','Detected mask feather',0,1,.25]] },
   'Gradient mask': { bypass: 'gradMask', s: [] },
   Relight: { bypass: 'relight', s: [] },
   Bloom: { bypass: 'bloom', s: [['bloom','Strength',0,1],['bloomSize','Size',0,1,.5],['bloomRange','Source range',0,1,.7],['bloomSoft','Softness',0,1,.3]] },
   Halation: { bypass: 'hal', s: [['hal','Strength',0,1],['halSize','Size',0,1,.4],['halHardness','Hardness',0,1,.5],['halGrainless','Grainless',0,1,1],
     ['halSrc','Source range',0,1,.75],['halDst','Destination range',0,1,.5],['halShift','Global shift',0,1],['halHue','Hue',0,360,10]] },
   'Chromatic Aberration': { bypass: 'ca', s: [['ca','Strength',0,1],['caFall','Falloff',0,4,2],['caBal','Color balance'],['caAna','Anamorphic',0,1]] },
-  'Depth of field': { bypass: 'dof', s: [['dof','Blur',0,1],['dofFeather','Edge feather',0,1,.1],['dofBokeh','Bokeh highlights',0,1,.3],
+  'Depth of field': { bypass: 'dof', s: [['dof','Blur',0,1],['dofFeather','Edge feather',0,1,.25],['dofBokeh','Bokeh highlights',0,1,.3],
     ['dofNear','Near',0,1,0], ['dofFar','Far',0,1,1], ['dofSens','Mask sensitivity',0,1,.5],['dofGrow','Expand / shrink mask']] },
   'Lens blur': { bypass: 'lens', s: [['lens','Blur',0,1],['lensSize','Sharp area',0,1,.15],['lensTrans','Transition',0,1,.25],
     ['lensAngle','Angle',-90,90,0],['lensRatio','Ellipse shape',.3,3,1.5],['lensBokeh','Bokeh highlights',0,1,.3]] },
   'Motion blur': { bypass: 'mb', s: [['mb','Amount',0,1],['mbSize','Streak length',0,1,.5],['mbAngle','Angle',-180,180,0],['mbX','Center X',0,1,.5],['mbY','Center Y',0,1,.5]] },
-  Perspective: [['perspX','X position'],['perspY','Y position'],['perspZ','Z position'],['vertical','Vertical tilt'],['horizontal','Horizontal tilt'],
-    ['rotate','Rotate',-45,45],['skew','Skew'],['scale','Scale',.5,2,1]]
 };
 
 function slider(label, min, max, def, onInput) {
@@ -488,12 +489,14 @@ const maskPaintersReady = import('./truescene-subject-paint.js').then(({ start }
     panels: [box['Depth of field'], box['Lens blur'], box['Motion blur']],
     viewEl: document.getElementById('view'),
     worker,
+    state,
     maskType: 'depth',
   }),
   subject: start({
     panels: [box['Subject mask']],
     viewEl: document.getElementById('view'),
     worker,
+    state,
     maskType: 'subject',
   }),
 })).catch(error => {
@@ -586,7 +589,12 @@ document.querySelectorAll('#tools button').forEach(b => b.onclick = () => {
   }
 });
 document.getElementById('view').addEventListener('click', e => {
-  const r = e.target.getBoundingClientRect(), x = (e.clientX - r.left) / r.width, y = (e.clientY - r.top) / r.height;
+  if (tool !== 'point' && tool !== 'pick') return;
+  const transform = window.truescenePerspectiveTransform;
+  if (!transform) return;
+  const r = e.target.getBoundingClientRect();
+  const { x, y } = transform(state, r.width / Math.max(1, r.height))
+    .outputToSource((e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height);
   if (tool === 'point' && points.length < 8) { points.push({ x, y, r: .15, brightness: 0, contrast: 0, saturation: 0, structure: 0 }); showPoints(); syncPoints(); box.Selective.parentNode.open = true; }
   if (tool === 'pick' && picks.length < 8) worker.postMessage({ type: 'pick', x, y });
 });
@@ -613,6 +621,8 @@ import { colorMixer, colorGrading } from './truescene-ui.js';
 import { curveEditor } from './truescene-curves.js';
 import { pickFont } from './truescene-font.js';
 import { extractPalette, customPalette } from './truescene-palette.js';
+import { createPerspectiveTransform } from './truescene-perspective.js';
+window.truescenePerspectiveTransform = createPerspectiveTransform;
 const loaders = [];
 const PALETTE_PREFS = 'truescene.palette';
 const palettePrefs = { enabled: false, seed: 1, count: 8, source: 'photo', baseColor: '#4A78F0' };
@@ -766,7 +776,9 @@ controls.mbMaskMode = { set: v => { document.getElementById('mbMaskMode').value 
 document.getElementById('lensShow').onchange = e => send({ lensShow: e.target.checked });
 document.getElementById('view').addEventListener('click', e => {
   if (tool !== 'lens') return; const r = e.target.getBoundingClientRect();
-  send({ lensX: (e.clientX - r.left) / r.width, lensY: (e.clientY - r.top) / r.height });
+  const point = window.truescenePerspectiveTransform(state, r.width / Math.max(1, r.height))
+    .outputToSource((e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height);
+  send({ lensX: point.x, lensY: point.y });
 });
 
 // Manual depth points for Depth of Field: 0 = sharp, 1 = full blur around that spot
@@ -779,13 +791,17 @@ const showLensDepth = () => list(ldpBox, lensDepthPoints, [['depth', 'Depth', 0,
 document.getElementById('view').addEventListener('click', e => {
   if (tool !== 'depth' || depthPoints.length >= 8) return;
   const r = e.target.getBoundingClientRect();
-  depthPoints.push({ x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height, depth: 0, range: 0.2 });
+  const point = window.truescenePerspectiveTransform(state, r.width / Math.max(1, r.height))
+    .outputToSource((e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height);
+  depthPoints.push({ x: point.x, y: point.y, depth: 0, range: 0.2 });
   showDepth(); syncDepth(); box['Depth of field'].parentNode.open = true;
 });
 document.getElementById('view').addEventListener('click', e => {
   if (tool !== 'lens-depth' || lensDepthPoints.length >= 8) return;
   const r = e.target.getBoundingClientRect();
-  lensDepthPoints.push({ x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height, depth: 0 });
+  const point = window.truescenePerspectiveTransform(state, r.width / Math.max(1, r.height))
+    .outputToSource((e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height);
+  lensDepthPoints.push({ x: point.x, y: point.y, depth: 0 });
   showLensDepth(); syncLensDepth(); box['Lens blur'].parentNode.open = true;
 });
 connect(worker); window.exports = exports; // also usable from DevTools: exports.resolution(1920, 1080).crop(true)
@@ -800,7 +816,11 @@ ex.innerHTML = `<summary>Export</summary>
         <label class="row"><span>Width</span><input id="exW" type="number" min="0" placeholder="Original"></label>
         <label class="row"><span>Height</span><input id="exH" type="number" min="0" placeholder="Original"></label>
         <label class="row"><span>Crop to size</span><input id="exCrop" type="checkbox"></label>
-        <label class="row"><span>Keep metadata</span><input id="exMeta" type="checkbox" checked></label>
+        <label class="row"><span>Keep original metadata</span><input id="exMeta" type="checkbox" checked></label>
+        <label class="row"><span>Author</span><input id="exAuthor" type="text" maxlength="256"></label>
+        <label class="row" style="height:auto;align-items:start"><span>Image description</span><textarea id="exDescription" rows="3" maxlength="2000"></textarea></label>
+        <label class="row"><span>Copyright</span><input id="exCopyright" type="text" maxlength="512"></label>
+        <label class="row"><span>User comment</span><input id="exComment" type="text" maxlength="2000"></label>
       </section>
       <section class="ex-group">
         <h4>Output</h4>
@@ -815,7 +835,8 @@ ex.innerHTML = `<summary>Export</summary>
           .map(p => `<option ${p === 'bottom-center' ? 'selected' : ''}>${p}</option>`).join('')}</select></label>
         <label class="row"><span>Color palette</span><button type="button" id="exPaletteExport" disabled>Export</button></label>
         <label class="row"><span>Auto-save</span><input id="exInto" type="checkbox"></label>
-        <label class="row"><span>Folder</span><input id="exDir" type="text" placeholder="Documents\VJDY Official\Truescene\Exported"></label>
+        <label class="row"><span>Folder</span><span class="ex-folder-picker"><input id="exDir" type="text" placeholder="Documents\VJDY Official\Truescene\Exported">
+          <button type="button" id="exChooseDir">Choose…</button></span></label>
       </section>
       <section class="ex-group">
         <h4>Watermark</h4>
@@ -919,8 +940,19 @@ $('exPaletteStyle').onchange = () => {
 };
 $('exSliders').append(slider('Logo size', .03, .5, .15, v => { exports.size(v); updatePreview(); }),
   slider('Logo opacity', .1, 1, .85, v => { exports.opacity(v); updatePreview(); }));
+$('exChooseDir').onclick = async () => {
+  const ipc = window.require?.('electron')?.ipcRenderer;
+  if (!ipc) { notify('export', 'error', 'Choosing an export folder requires Electron'); return; }
+  try {
+    const folder = await ipc.invoke('truescene:choose-export-dir');
+    if (folder) { $('exDir').value = folder; ex.dispatchEvent(new Event('change')); }
+  } catch (error) {
+    console.error('Export folder selection failed:', error);
+    notify('export', 'error', `Export folder selection failed: ${error.message}`);
+  }
+};
 // update while typing or picking a color
-ex.addEventListener('input', e => e.target.matches('[type=text], [type=number], [type=color]') && ex.dispatchEvent(new Event('change')));
+ex.addEventListener('input', e => e.target.matches('[type=text], [type=number], [type=color], textarea') && ex.dispatchEvent(new Event('change')));
 const textStyle = k => ({ font: $(`ex${k}Font`).value.trim() || 'system-ui', size: Math.min(15, Math.max(.5, +$(`ex${k}Size`).value || 2)) / 100,
   color: $(`ex${k}Color`).value, weight: $(`ex${k}Weight`).value, italic: $(`ex${k}Italic`).checked,
   spacing: Math.min(1, Math.max(-.1, (+$(`ex${k}Letter`).value || 0) / 100)), line: Math.min(3, Math.max(.8, +$(`ex${k}Line`).value || 1.3)) });
@@ -943,7 +975,10 @@ ex.querySelectorAll('[role="font"]').forEach(button => {
 ex.addEventListener('change', () => {
   $('exPaletteOrientationRow').hidden = $('exPaletteStyle').value !== 'strip';
   exports.resolution(+$('exW').value || 0, +$('exH').value || 0).crop($('exCrop').checked)
-    .metadata($('exMeta').checked).watermark($('exWm').checked).position($('exPos').value)
+    .metadata($('exMeta').checked).metadataFields({
+      author: $('exAuthor').value.trim(), description: $('exDescription').value.trim(),
+      copyright: $('exCopyright').value.trim(), comment: $('exComment').value.trim(),
+    }).watermark($('exWm').checked).position($('exPos').value)
     .text($('exText').value).date($('exDate').checked).format($('exFmt').value).colorspace($('exSpace').value)
     .textstyle({ title: textStyle(''), sub: { ...textStyle('Sub'), text: $('exSub').value }, dateStyle: textStyle('Date'),
       pad: Math.min(20, Math.max(0, +$('exPad').value || 0)) / 100, tint: $('exTint').checked ? $('exTintColor').value : null,
@@ -1221,9 +1256,9 @@ window.addEventListener('truescene:proof-change', async () => {
 (await import('./truescene-proof.js')).start(worker);
 (await import('./truescene-extras.js')).start({ state });
 (await import('./truescene-double.js')).start({ worker, send, loaders, box });
-(await import('./truescene-crop.js')).start({ state, send, loaders, viewEl: document.getElementById('view') });
+(await import('./truescene-crop.js')).start({ state, send, loaders, viewEl: document.getElementById('view'), worker });
 (await import('./truescene-presets.js')).start({ state, send, loaders, box, parseCube });
-(await import('./truescene-brush.js')).start({ send, box, viewEl: document.getElementById('view'), worker, loaders });
+(await import('./truescene-brush.js')).start({ state, send, box, viewEl: document.getElementById('view'), worker, loaders });
 const toolButtons = [...document.querySelectorAll('#tools button')];
 toolButtons.forEach((button, index) => {
   if (index >= 9) return;
@@ -1418,11 +1453,14 @@ const dotPos = e => {
 const dotAt = e => {
   if (tool === 'lens' || tool === 'gradient') return null;
   const [x, y, r] = dotPos(e);
+  const transform = createPerspectiveTransform(state, r.width / Math.max(1, r.height));
   let best = null, near = 14; // grab distance in screen pixels
   const groups = [[points, syncPoints], [depthPoints, syncDepth], [lensDepthPoints, syncLensDepth],
     [window.redEyePoints?.() || [], window.syncRedEyes]];
   for (const [list, sync] of groups) for (const p of list) {
-    const d = Math.hypot((p.x - x) * r.width, (p.y - y) * r.height);
+    const projected = transform.sourceToOutput(p.x, p.y);
+    if (!Number.isFinite(projected.x) || !Number.isFinite(projected.y)) continue;
+    const d = Math.hypot((projected.x - x) * r.width, (projected.y - y) * r.height);
     if (d < near) { near = d; best = { p, sync }; }
   }
   return best;
@@ -1436,9 +1474,10 @@ viewport.addEventListener('pointerdown', e => {
 viewport.addEventListener('pointermove', e => {
   if (!dragDot) { viewport.style.cursor = dotAt(e) ? 'move' : ''; viewEl.style.cursor = viewport.style.cursor; return; }
   e.stopPropagation();
-  const [x, y] = dotPos(e);
-  dragDot.p.x = Math.min(1, Math.max(0, x));
-  dragDot.p.y = Math.min(1, Math.max(0, y));
+  const [x, y, r] = dotPos(e);
+  const point = createPerspectiveTransform(state, r.width / Math.max(1, r.height)).outputToSource(x, y);
+  dragDot.p.x = Math.min(1, Math.max(0, point.x));
+  dragDot.p.y = Math.min(1, Math.max(0, point.y));
   dotMoved = true; dragDot.sync();
 }, true);
 for (const type of ['pointerup', 'pointercancel']) viewport.addEventListener(type, () => { dragDot = null; }, true);
@@ -1460,12 +1499,16 @@ let suppressNextClick = false;
 window.addEventListener('keydown', e => {
   if (e.target.closest?.('input:not([type=range]), textarea, select, dialog, [contenteditable]')) return;
   if (/^[0-9]$/.test(e.key) && !e.repeat && !e.target.closest?.('input[type=range]')) {
+    const tools = document.getElementById('tools');
+    if (!tools || tools.inert || tools.closest('[inert]') || document.body.dataset.fileOpen !== 'true') return;
+    const canActivate = button => button && !button.disabled
+      && button.getAttribute('aria-disabled') !== 'true' && !button.closest('[inert]');
     if (e.key === '0') {
       const active = toolButtons.find(button => button.dataset.tool === window.activeTool());
-      if (active) { e.preventDefault(); active.click(); }
+      if (canActivate(active)) { e.preventDefault(); active.click(); }
     } else {
       const button = toolButtons[Number(e.key) - 1];
-      if (button) {
+      if (canActivate(button)) {
         e.preventDefault();
         if (button.dataset.tool !== window.activeTool()) button.click();
       }

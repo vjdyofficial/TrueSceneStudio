@@ -102,6 +102,7 @@ const D = {
   subjectNear: 0,
   subjectFar: 1,
   subjectSens: 0.5,
+  subjectMaskFeather: 0.25,
   subjectMaskShow: false,
   subjectExp: 0,
   subjectCon: 0,
@@ -151,7 +152,7 @@ const D = {
   points: [],
   picks: [],
   dof: 0,
-  dofFeather: 0.1,
+  dofFeather: 0.25,
   dofBokeh: 0.3,
   dofShowMask: false,
   dofSens: 0.5,
@@ -407,9 +408,13 @@ const EXTRACT = `uniform sampler2D uSrc;uniform float uLo,uSoft;uniform vec2 uPx
 void main(){vec3 c=(texture(uSrc,v+uPx*vec2(-1,-1)).rgb+texture(uSrc,v+uPx*vec2(1,-1)).rgb
  +texture(uSrc,v+uPx*vec2(-1,1)).rgb+texture(uSrc,v+uPx*vec2(1,1)).rgb)*.25;
  o=vec4(c*smoothstep(uLo-uSoft,uLo+uSoft+1e-3,luma(c)),1);}`;
-const MASK = `uniform sampler2D uMask;uniform vec4 uDp[8],uCrop;uniform vec2 uRes;uniform float uThr,uFeather,uGrow,uNear,uFar;
+const MASK = `uniform sampler2D uMask;uniform vec4 uDp[8],uCrop;uniform vec2 uRes;uniform float uThr,uFeather,uEdgeFeather,uGrow,uNear,uFar;
 void main(){vec2 maskUV=uCrop.xy+v*(1.-uCrop.zw);float m=texture(uMask,maskUV).r;
- vec2 maskRes=vec2(textureSize(uMask,0)),e=abs(uGrow)*.015*vec2(maskRes.y/maskRes.x,1.);
+ vec2 maskRes=vec2(textureSize(uMask,0)),aspect=vec2(maskRes.y/maskRes.x,1.);
+ if(uEdgeFeather>0.){vec2 featherOffset=aspect*vec2(.02*uEdgeFeather);float softened=m;
+  for(int i=0;i<8;i++){float a=float(i)*.785;softened+=texture(uMask,maskUV+featherOffset*vec2(cos(a),sin(a))).r;}
+  m=mix(m,softened/9.,clamp(uEdgeFeather,0.,1.));}
+ vec2 e=abs(uGrow)*.015*aspect;
  for(int i=0;i<8;i++){float a=float(i)*.785;float t=texture(uMask,maskUV+e*vec2(cos(a),sin(a))).r;m=uGrow>0.?max(m,t):uGrow<0.?min(m,t):m;}
  float a=1.-smoothstep(uThr-uFeather,uThr+uFeather+1e-3,m);
  for(int i=0;i<8;i++){if(uDp[i].w<=0.)continue;vec2 d=(v-uDp[i].xy)*vec2(uRes.x/uRes.y,1.); // w = range (radius)
@@ -427,7 +432,7 @@ void main(){vec2 p=(v-uC)*vec2(uRes.x/uRes.y,1.);float c=cos(uAng),s=sin(uAng);p
 // Depth of field: lens-style disc blur driven by a blur-amount texture.
 // Today the amount comes from the AI subject mask; later a depth map can feed the same uMask.
 const DOF = `uniform sampler2D uSrc,uMask;uniform vec2 uRes;uniform float uRad,uFeather,uBokeh,uShow;uniform float uTaps;
-float amt(vec2 p){return texture(uMask,p).r;} // 0 subject, 1 background
+float amt(vec2 p){float mask=texture(uMask,p).r;float feather=max(uFeather,.001);return smoothstep(.5-feather*.5,.5+feather*.5,mask);} // 0 subject, 1 background
 void main(){float a=amt(v);
  if(uShow>.5){o=vec4(vec3(1.-a),1);return;}
  vec3 c=texture(uSrc,v).rgb;if(a<.01){o=vec4(c,1);return;}
@@ -1026,9 +1031,9 @@ function blurAt(k, size) {
   }
   return src;
 }
-function maskUniforms(near, far, sensitivity = P.dofSens, feather = P.dofFeather, grow = P.dofGrow, depthPoints = P.depthPoints) {
+function maskUniforms(near, far, sensitivity = P.dofSens, feather = P.dofFeather, grow = P.dofGrow, depthPoints = P.depthPoints, edgeFeather = 0) {
   return {
-    uRes: [T.full.w, T.full.h], uThr: 1 - sensitivity, uFeather: feather * 0.5,
+    uRes: [T.full.w, T.full.h], uThr: 1 - sensitivity, uFeather: feather * 0.5, uEdgeFeather: edgeFeather,
     uGrow: grow, uNear: near, uFar: far,
     uCrop: cropCut,
     uDp: v4(depthPoints || [], (p) => [p.x, 1 - p.y, p.depth, p.range || 0.2]),
@@ -1077,7 +1082,7 @@ function render() {
     lensActive = on("lens") && (P.lens || P.lensShow);
   if (hasMask && lensActive) {
     draw(prog.mask, T.subjectMask, { uMask: maskTex },
-      maskUniforms(0, 1, P.dofSens, 0.1, 0, []));
+      maskUniforms(0, 1, P.subjectSens, P.subjectMaskFeather, 0, [], P.subjectMaskFeather));
   }
   if (P.noise > 0) {
     draw(prog.nr, T.nr, { uSrc: T.full.t },
@@ -1120,7 +1125,8 @@ function render() {
       prog.mask,
       T.m,
       { uMask: maskTex },
-      maskUniforms(P.dofNear, P.dofFar),
+      maskUniforms(P.dofNear, P.dofFar, P.dofSens, P.dofFeather, P.dofGrow, P.depthPoints,
+        Math.min(1, P.subjectMaskFeather + P.dofFeather)),
     );
     drawBands(
       prog.dof,
@@ -1143,11 +1149,11 @@ function render() {
   }
   if (hasMask && needMotionMask) {
     draw(prog.mask, T.subjectMask, { uMask: maskTex },
-      maskUniforms(P.subjectNear, P.subjectFar, P.subjectSens, 0.1, 0, []));
+      maskUniforms(P.subjectNear, P.subjectFar, P.subjectSens, P.subjectMaskFeather, 0, [], P.subjectMaskFeather));
   }
   if (hasSubjectMask && (P.subjectMaskOn || P.subjectMaskShow)) {
     draw(prog.mask, T.subjectAdjustMask, { uMask: subjectMaskTex },
-      maskUniforms(P.subjectNear, P.subjectFar, P.subjectSens, 0.1, 0, []));
+      maskUniforms(P.subjectNear, P.subjectFar, P.subjectSens, P.subjectMaskFeather, 0, [], P.subjectMaskFeather));
   }
   const bloomT =
     on("bloom") && P.bloom

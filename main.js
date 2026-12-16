@@ -214,7 +214,7 @@ let splashWindowClose = false;
 
 ipcMain.handle(
   "truescene:export",
-  async (e, { name, ext, data, space, quality, metadata, dir }) => {
+  async (e, { name, ext, data, space, quality, metadata, metadataFields = {}, dir, revealInFolder = false }) => {
     try {
       if (space === "cmyk") {
         ext = "jpg";
@@ -258,6 +258,23 @@ ipcMain.handle(
       let img = sharp(Buffer.from(data));
 
       if (metadata) img = img.keepExif();
+      const acquiredAt = new Date();
+      const exifDate = `${acquiredAt.getFullYear()}:${String(acquiredAt.getMonth() + 1).padStart(2, "0")}:${String(acquiredAt.getDate()).padStart(2, "0")} ${String(acquiredAt.getHours()).padStart(2, "0")}:${String(acquiredAt.getMinutes()).padStart(2, "0")}:${String(acquiredAt.getSeconds()).padStart(2, "0")}`;
+      const authoredExif = {
+        IFD0: {
+          ...(metadataFields.author ? { Artist: metadataFields.author } : {}),
+          ...(metadataFields.description ? { ImageDescription: metadataFields.description } : {}),
+          ...(metadataFields.copyright ? { Copyright: metadataFields.copyright } : {}),
+          DateTime: exifDate,
+          Software: `TrueScene Studio ${appVersion} - WebGL 2.0`,
+        },
+        IFD2: {
+          DateTimeOriginal: exifDate,
+          DateTimeDigitized: exifDate,
+          ...(metadataFields.comment ? { UserComment: metadataFields.comment } : {}),
+        },
+      };
+      img = img.withExifMerge(authoredExif);
 
       const profile = ICC[space];
       if (!profile) throw new Error(`Unsupported ICC profile: ${space}`);
@@ -277,6 +294,7 @@ ipcMain.handle(
       if (!outputMetadata.icc?.length || (expectedProfile && !outputMetadata.icc.equals(expectedProfile)))
         throw new Error(`The ${space} ICC profile was not embedded in the exported image.`);
       await fsp.writeFile(filePath, output);
+      if (revealInFolder) shell.showItemInFolder(filePath);
 
       return filePath;
     } catch (error) {

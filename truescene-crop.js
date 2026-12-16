@@ -1,5 +1,7 @@
 // Crop and Red Eye tools
-export function start({ state, send, loaders, viewEl }) {
+import { createPerspectiveTransform } from './truescene-perspective.js';
+
+export function start({ state, send, loaders, viewEl, worker }) {
   const icon = (name, title, fn) => {
     const b = document.createElement('button'); b.type = 'button'; b.title = title;
     b.dataset.tool = name === 'crop' ? 'crop' : 'redEye';
@@ -11,9 +13,15 @@ export function start({ state, send, loaders, viewEl }) {
     const r = viewEl.getBoundingClientRect();
     return [Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), Math.min(1, Math.max(0, (e.clientY - r.top) / r.height))];
   };
+  const atPerspective = e => {
+    const r = viewEl.getBoundingClientRect();
+    const point = createPerspectiveTransform(state, r.width / Math.max(1, r.height))
+      .outputToSource(...at(e));
+    return [Math.min(1, Math.max(0, point.x)), Math.min(1, Math.max(0, point.y))];
+  };
 
   // ---- crop ----
-  let ui = null, cancelCrop = null;
+  let ui = null, cancelCrop = null, originalRequest = null, originalRequestId = 0;
   const crop = () => {
     if (ui) { window.toggleTool?.('crop'); return; }
     if (window.toggleTool?.('crop') !== 'crop') return;
@@ -22,10 +30,12 @@ export function start({ state, send, loaders, viewEl }) {
     document.getElementById('viewport').dataset.cropping = 'true';
     document.getElementById('stage').dataset.cropping = 'true';
     let box = before ? [...before] : [0, 0, 1, 1], drag = null, frame;
-    const blocker = document.createElement('div'), layer = document.createElement('div'), mark = document.createElement('div'), bar = document.createElement('div');
+    const blocker = document.createElement('div'), layer = document.createElement('div'), photo = document.createElement('canvas'),
+      mark = document.createElement('div'), bar = document.createElement('div');
     blocker.style.cssText = 'position:fixed;z-index:49;touch-action:none';
-    layer.style.cssText = 'position:fixed;z-index:50;cursor:crosshair;overflow:visible;touch-action:none';
-    mark.style.cssText = 'position:absolute;box-sizing:border-box;border:2px solid #fff;box-shadow:0 0 0 9999px #0008;cursor:move;touch-action:none';
+    layer.style.cssText = 'position:fixed;z-index:50;cursor:crosshair;overflow:hidden;touch-action:none';
+    photo.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;pointer-events:none';
+    mark.style.cssText = 'position:absolute;z-index:1;box-sizing:border-box;border:2px solid #fff;box-shadow:0 0 0 9999px #0008;cursor:move;touch-action:none';
     for (const pos of ['nw','n','ne','e','se','s','sw','w']) {
       const handle = document.createElement('i'); handle.dataset.handle = pos;
       const x = pos.includes('w') ? '0' : pos.includes('e') ? '100%' : '50%';
@@ -36,12 +46,50 @@ export function start({ state, send, loaders, viewEl }) {
       mark.append(handle);
     }
     bar.className = 'cropbar';
-    bar.innerHTML = '<select><option value="0">Free</option><option value="1">1:1</option><option value="1.3333">4:3</option><option value="1.5">3:2</option><option value="1.7778">16:9</option></select>' + 
+    bar.innerHTML = '<select><option value="0">Free</option><option value="1">1:1</option><option value="1.3333">4:3</option><option value="1.5">3:2</option><option value="1.7778">16:9</option><option value="0.8">4:5 Portrait</option><option value="0.75">3:4 Portrait</option><option value="0.6667">2:3 Portrait</option><option value="0.5625">9:16 Portrait</option><option value="custom">Custom</option></select>' +
+    '<span class="crop-custom" hidden>W <input type="number" min="0.01" max="1000" step="0.1" value="4" aria-label="Custom aspect width"> H <input type="number" min="0.01" max="1000" step="0.1" value="3" aria-label="Custom aspect height"></span>' +
     '<button type="button" class="icon_button"><img src="icons/monosource/check.svg" class="tint" title="Apply"></button>' + 
     '<button type="button" class="icon_button"><img src="icons/monosource/fullscreen.svg" class="tint" title="Fit to photo"></button> ' + 
     '<button type="button" class="icon_button"><img src="icons/monosource/close.svg" class="tint" title="Cancel"></button>';
-    layer.append(mark); document.body.append(blocker, layer, bar);
-    const [aspect, apply, full, cancel] = bar.children;
+    layer.append(photo, mark); document.body.append(blocker, layer, bar);
+    const [aspect, customAspect, apply, full, cancel] = bar.children;
+    customAspect.style.cssText = 'display:none;align-items:center;gap:3px';
+    for (const input of customAspect.querySelectorAll('input')) input.style.width = '52px';
+    const ratio = () => {
+      if (aspect.value !== 'custom') return +aspect.value;
+      const [width, height] = [...customAspect.querySelectorAll('input')].map(input => +input.value);
+      return width > 0 && height > 0 && Number.isFinite(width / height) ? width / height : 0;
+    };
+    const applyAspect = () => {
+      const r = viewEl.getBoundingClientRect(), selectedRatio = ratio();
+      customAspect.hidden = aspect.value !== 'custom';
+      customAspect.style.display = aspect.value === 'custom' ? 'inline-flex' : 'none';
+      if (!selectedRatio || !box[2] || !box[3]) return;
+      const ar = selectedRatio * r.height / r.width, w = Math.min(box[2], box[3] * ar, 1), h = Math.min(w / ar, 1);
+      box = [Math.min(box[0], 1 - w), Math.min(box[1], 1 - h), w, h];
+    };
+    const showOriginal = () => {
+      if (!worker) return;
+      const id = `crop-original-${++originalRequestId}`;
+      const onMessage = ({ data: message }) => {
+        if (message.type !== 'snapshot' || message.id !== id) return;
+        worker.removeEventListener('message', onMessage);
+        if (originalRequest?.id === id) originalRequest = null;
+        message.bitmap?.close();
+        if (message.error) {
+          window.notify?.('app', 'error', `Original crop preview failed: ${message.error}`);
+          return;
+        }
+        const bitmap = message.beforeBitmap;
+        if (!bitmap || ui?.layer !== layer) { bitmap?.close(); return; }
+        photo.width = bitmap.width; photo.height = bitmap.height;
+        photo.getContext('2d').drawImage(bitmap, 0, 0);
+        bitmap.close();
+      };
+      originalRequest = { id };
+      worker.addEventListener('message', onMessage);
+      worker.postMessage({ type: 'snapshot', id, size: 1600, before: true });
+    };
     const follow = () => {
       const viewportRect = document.getElementById('viewport').getBoundingClientRect();
       Object.assign(blocker.style, { left: `${viewportRect.left}px`, top: `${viewportRect.top}px`,
@@ -52,7 +100,9 @@ export function start({ state, send, loaders, viewEl }) {
       frame = requestAnimationFrame(follow);
     };
     const close = value => {
-      cancelAnimationFrame(frame); blocker.remove(); layer.remove(); bar.remove(); ui = null; cancelCrop = null;
+      cancelAnimationFrame(frame);
+      originalRequest = null;
+      blocker.remove(); layer.remove(); bar.remove(); ui = null; cancelCrop = null;
       delete document.getElementById('viewport').dataset.cropping;
       delete document.getElementById('stage').dataset.cropping;
       removeEventListener('keydown', key);
@@ -86,12 +136,8 @@ export function start({ state, send, loaders, viewEl }) {
       x = Math.max(0, Math.min(1 - w, x)); y = Math.max(0, Math.min(1 - h, y));
       return [x, y, w, h];
     };
-    aspect.onchange = () => {
-      const r = viewEl.getBoundingClientRect(), ratio = +aspect.value;
-      if (!ratio || !box[2] || !box[3]) return;
-      const ar = ratio * r.height / r.width, w = Math.min(box[2], box[3] * ar, 1), h = Math.min(w / ar, 1);
-      box = [Math.min(box[0], 1 - w), Math.min(box[1], 1 - h), w, h];
-    };
+    aspect.onchange = applyAspect;
+    customAspect.querySelectorAll('input').forEach(input => input.oninput = applyAspect);
     layer.onpointerdown = e => {
       if (e.button !== 0) return;
       const p = at(e), handle = e.target.dataset.handle;
@@ -104,13 +150,13 @@ export function start({ state, send, loaders, viewEl }) {
     layer.onpointerup = () => drag = null;
     layer.onpointermove = e => {
       if (!drag) return;
-      const p = at(e), r = viewEl.getBoundingClientRect(), ratio = +aspect.value;
+      const p = at(e), r = viewEl.getBoundingClientRect(), selectedRatio = ratio();
       if (drag.type === 'select') {
         let w = Math.abs(p[0] - drag.from[0]), h = Math.abs(p[1] - drag.from[1]);
-        if (ratio) {
+        if (selectedRatio) {
           const roomW = p[0] < drag.from[0] ? drag.from[0] : 1 - drag.from[0];
           const roomH = p[1] < drag.from[1] ? drag.from[1] : 1 - drag.from[1];
-          h = w * r.width / ratio / r.height;
+          h = w * r.width / selectedRatio / r.height;
           if (h > roomH) { w *= roomH / h; h = roomH; }
           w = Math.min(w, roomW);
         }
@@ -122,7 +168,7 @@ export function start({ state, send, loaders, viewEl }) {
         box = [x, y, drag.box[2], drag.box[3]];
       } else {
         const resized = resizeBox(drag.box, drag.handle, p);
-        box = lockAspect(drag.box, drag.handle, resized, ratio, r);
+        box = lockAspect(drag.box, drag.handle, resized, selectedRatio, r);
       }
     };
     apply.onclick = () => close(box[2] > .02 && box[3] > .02 && (box[2] < 1 || box[3] < 1) ? box : null);
@@ -131,6 +177,7 @@ export function start({ state, send, loaders, viewEl }) {
     addEventListener('keydown', key);
     ui = { layer, bar };
     follow();
+    showOriginal();
   };
 
   // ---- red eye ----
@@ -176,7 +223,7 @@ export function start({ state, send, loaders, viewEl }) {
     if (!enabled) return;
     e.stopPropagation();
     if (eyes.length >= 8) return window.alert('Up to 8 red-eye spots per photo.');
-    const [x, y] = at(e);
+    const [x, y] = atPerspective(e);
     eyes.push({ x, y, r: .015, k: .5 }); render(); sync();
   }, true);
   loaders.push({ load: p => { eyes = (p.redEyes || []).map(e => ({ ...e })); render(); window.dispatchEvent(new Event('truescene:points')); } });

@@ -1,12 +1,13 @@
 import { loadBrushMask, saveBrushMask } from './truescene-library.js';
 import { createBrushCursor } from './truescene-brush-cursor.js';
+import { createPerspectiveTransform } from './truescene-perspective.js';
 
 let activeMaskPainter = null;
 
-export function start({ panels, viewEl, worker, maskType = 'depth' }) {
+export function start({ panels, viewEl, worker, state, maskType = 'depth' }) {
   const mask = document.createElement('canvas');
   const context = mask.getContext('2d', { willReadFrequently: true });
-  const cursor = createBrushCursor(viewEl);
+  const cursor = createBrushCursor(viewEl, () => state);
   const controls = [];
   let base = null;
   let maskName = null;
@@ -81,7 +82,8 @@ export function start({ panels, viewEl, worker, maskType = 'depth' }) {
       cursor.hide();
       return;
     }
-    cursor.show(event, size, softness);
+    const rect = viewEl.getBoundingClientRect();
+    cursor.show(event, size, softness, rect.width / Math.max(1, rect.height));
   }
 
   function setMode(next, restoreCursor = true) {
@@ -249,8 +251,11 @@ export function start({ panels, viewEl, worker, maskType = 'depth' }) {
     const rect = viewEl.getBoundingClientRect();
     if (!rect.width || !rect.height) return;
     const crop = window.currentCrop || [0, 0, 1, 1];
-    const x = (crop[0] + Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width)) * crop[2]) * mask.width;
-    const y = (crop[1] + Math.min(1, Math.max(0, (event.clientY - rect.top) / rect.height)) * crop[3]) * mask.height;
+    const point = createPerspectiveTransform(state, rect.width / rect.height)
+      .outputToSource((event.clientX - rect.left) / rect.width, (event.clientY - rect.top) / rect.height);
+    if (point.x < 0 || point.x > 1 || point.y < 0 || point.y > 1) return;
+    const x = (crop[0] + point.x * crop[2]) * mask.width;
+    const y = (crop[1] + point.y * crop[3]) * mask.height;
     const radius = Math.max(1, size * mask.height * crop[3] / 2);
     const color = mode === 'erase' ? '0,0,0' : '255,255,255';
     const distance = lastPoint ? Math.hypot(x - lastPoint[0], y - lastPoint[1]) : 0;
@@ -293,6 +298,8 @@ export function start({ panels, viewEl, worker, maskType = 'depth' }) {
   window.addEventListener('pointerup', () => finishPainting(), true);
   window.addEventListener('pointercancel', () => finishPainting(), true);
   window.addEventListener('blur', () => { finishPainting(); cursor.hide(); }, true);
+  window.addEventListener('truescene:edit', () => lastPointer && updateCursor(lastPointer));
+  window.addEventListener('truescene:view', () => lastPointer && updateCursor(lastPointer));
   window.addEventListener('click', event => {
     if (!mode || !viewEl.contains(event.target)) return;
     event.preventDefault();

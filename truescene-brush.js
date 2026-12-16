@@ -1,8 +1,9 @@
 import { loadBrushMask, saveBrushMask } from './truescene-library.js';
 import { createBrushCursor } from './truescene-brush-cursor.js';
+import { createPerspectiveTransform } from './truescene-perspective.js';
 
 // Brush mask: paint a mask on the photo, then adjust only the painted area.
-export function start({ send, box, viewEl, worker, loaders }) {
+export function start({ state, send, box, viewEl, worker, loaders }) {
   const panel = box["Brush mask"];
   panel.innerHTML = `<div class="brush-tools">
       <button type="button" data-mode="brush">Brush</button>
@@ -21,7 +22,7 @@ export function start({ send, box, viewEl, worker, loaders }) {
   const show = panel.querySelector("#brushShow");
   const clear = panel.querySelector("#brushClear");
   const adjust = panel.querySelector("#brushAdjust");
-  const cursor = createBrushCursor(viewEl);
+  const cursor = createBrushCursor(viewEl, () => state);
   let lastPointer = null;
 
   const fields = {};
@@ -74,10 +75,13 @@ export function start({ send, box, viewEl, worker, loaders }) {
       cursor.hide();
       return;
     }
-    cursor.show(event, +size.value, +soft.value);
+    const rect = viewEl.getBoundingClientRect();
+    cursor.show(event, +size.value, +soft.value, rect.width / Math.max(1, rect.height));
   };
   size.oninput = () => lastPointer && updateCursor(lastPointer);
   soft.oninput = () => lastPointer && updateCursor(lastPointer);
+  window.addEventListener('truescene:edit', () => lastPointer && updateCursor(lastPointer));
+  window.addEventListener('truescene:view', () => lastPointer && updateCursor(lastPointer));
 
   const resize = () => {
     const w = Number(viewEl.dataset.sourceWidth) || Number(viewEl.dataset.fullWidth) || viewEl.width || 1024,
@@ -134,8 +138,12 @@ export function start({ send, box, viewEl, worker, loaders }) {
     const r = viewEl.getBoundingClientRect();
     if (!r.width || !r.height) return;
     const crop = window.currentCrop || [0, 0, 1, 1];
-    const x = (crop[0] + Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)) * crop[2]) * mask.width;
-    const y = (crop[1] + Math.min(1, Math.max(0, (e.clientY - r.top) / r.height)) * crop[3]) * mask.height;
+    const point = createPerspectiveTransform(state, r.width / Math.max(1, r.height))
+      .outputToSource((e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height);
+    if (!Number.isFinite(point.x) || !Number.isFinite(point.y)
+      || point.x < 0 || point.x > 1 || point.y < 0 || point.y > 1) return;
+    const x = (crop[0] + point.x * crop[2]) * mask.width;
+    const y = (crop[1] + point.y * crop[3]) * mask.height;
     const radius = Math.max(2, (+size.value * mask.height * crop[3]) / 2);
     const g = ctx();
     const grad = g.createRadialGradient(

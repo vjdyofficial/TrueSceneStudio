@@ -135,7 +135,7 @@ async function withMetadata(blob) {
 }
 
 export const exports = {
-  o: { w: 0, h: 0, crop: false, watermark: false, pos: 'bottom-right', size: .15, opacity: .85, metadata: true, type: 'image/jpeg', quality: .95, text: '', date: false, color: '#ffffff', space: 'srgb', textSize: .03, font: 'system-ui', intoDir: false, dir: '', palette: { enabled: false, swatches: [], orientation: 'horizontal', position: 'bottom-center' } },
+  o: { w: 0, h: 0, crop: false, watermark: false, pos: 'bottom-right', size: .15, opacity: .85, metadata: true, metadataFields: {}, type: 'image/jpeg', quality: .95, text: '', date: false, color: '#ffffff', space: 'srgb', textSize: .03, font: 'system-ui', intoDir: false, dir: '', palette: { enabled: false, swatches: [], orientation: 'horizontal', position: 'bottom-center' } },
   source(file) { source = file; return this; },
   resolution(w, h) { this.o.w = w; this.o.h = h; return this; },   // 0, 0 = original size
   crop(on = true) { this.o.crop = on; return this; },
@@ -156,6 +156,7 @@ export const exports = {
   colorspace(s = 'srgb') { this.o.space = s; return this; }, // srgb, adobe-rgb, display-p3, rec2020, rec709, prophoto, colormatch, cmyk
   palette(config = {}) { this.o.palette = { ...this.o.palette, ...config, swatches: [...(config.swatches || [])] }; return this; },
   metadata(keep = true) { this.o.metadata = keep; return this; },
+  metadataFields(fields = {}) { this.o.metadataFields = { ...this.o.metadataFields, ...fields }; return this; },
   format(type = 'image/jpeg', quality = .95) { this.o.type = type; this.o.quality = quality; return this; },
 
   async preview(canvas, size = 1440) { // same layout and watermark as the export, at preview size
@@ -182,6 +183,8 @@ export const exports = {
     const req = globalThis.require; // Electron with nodeIntegration: main process converts, encodes and saves
     if (req) return req('electron').ipcRenderer.invoke('truescene:export', { name: `${base}_copy.${ext}`, ext,
       data: new Uint8Array(await blob.arrayBuffer()), space, quality: Math.round(q * 100), metadata: this.o.metadata,
+      metadataFields: this.o.metadataFields,
+      revealInFolder: this.o.intoDir && !options.dir,
       dir: options.dir || (this.o.intoDir ? (await import('./truescene-library.js')).resolveDir(this.o.dir) : null) });
     if (conv) throw new Error('Color-space conversion requires the TrueScene Studio export service.');
     const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `${base}_copy.${ext}`; a.click();
