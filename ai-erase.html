@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>AI Erase — TrueScene Studio</title>
+    <link rel="stylesheet" href="fonts.css">
+    <link rel="stylesheet" href="styles-dark.css">
+    <link rel="stylesheet" href="styles-light.css">
+    <link rel="stylesheet" href="truescene-component.css">
+    <link rel="stylesheet" href="material-controls.css">
+    <link rel="stylesheet" href="material-slider.css">
+    <script src="./material-slider.js"></script>
+    <link rel="stylesheet" href="ai-erase.css">
+  </head>
+  <body class="ai-erase-window">
+    <header class="ai-titlebar">
+      <strong>AI Erase</strong>
+      <span id="imageName" class="ai-image-name">No image</span>
+    </header>
+
+    <aside class="ai-tools-panel">
+      <section class="ai-panel-section">
+        <h2>Selection</h2>
+        <button type="button" id="detectSubject">Detect Main Subject</button>
+        <div class="ai-tool-group">
+          <button type="button" id="paintMode" aria-pressed="true">Brush</button>
+          <button type="button" id="eraseMode" aria-pressed="false">Erase Mask</button>
+        </div>
+        <div class="ai-history">
+          <button type="button" id="undo" disabled>Undo</button>
+          <button type="button" id="redo" disabled>Redo</button>
+        </div>
+        <label class="ai-check"><input id="showMask" type="checkbox" checked> Show mask overlay</label>
+        <small class="ai-model-contract">The pink overlay is only the selection preview. Use Remove Subject / Object to run local inpainting.</small>
+      </section>
+      <section class="ai-panel-section">
+        <h2>Brush</h2>
+        <label for="brushSize">Size <output id="brushValue">80 px</output></label>
+        <input id="brushSize" type="range" min="2" max="500" step="1" value="80" disabled>
+        <label for="maskThreshold">Mask threshold <output id="thresholdValue">50%</output></label>
+        <input id="maskThreshold" type="range" min="1" max="99" value="50" disabled>
+      </section>
+    </aside>
+
+    <main class="ai-stage">
+      <section class="ai-preview">
+        <div class="ai-preview-head">
+          <strong id="previewLabel">Original · mask overlay</strong>
+          <div>
+            <button type="button" id="showOriginal" class="selected" disabled>Before</button>
+            <button type="button" id="showResult" disabled>After</button>
+          </div>
+        </div>
+        <div id="imageViewport">
+          <div id="canvasStack">
+            <canvas id="originalCanvas"></canvas>
+            <canvas id="maskCanvas"></canvas>
+            <canvas id="resultCanvas" hidden></canvas>
+          </div>
+          <div id="emptyState">Open a photo in TrueScene Studio, then choose Tools → AI Erase.</div>
+        </div>
+      </section>
+    </main>
+
+    <aside class="ai-properties-panel">
+      <section class="ai-panel-section">
+        <h2>Inpainting</h2>
+        <div class="ai-model-name">
+          <strong>Local ONNX model</strong>
+          <small id="modelPath">No model selected</small>
+        </div>
+        <button type="button" id="chooseModel">Choose ONNX Model…</button>
+        <label for="normalization">RGB input normalization</label>
+        <select id="normalization">
+          <option value="zero-one">0 to 1</option>
+          <option value="minus-one-to-one">−1 to 1</option>
+        </select>
+        <label for="outputRange">RGB model output range</label>
+        <select id="outputRange">
+          <option value="zero-one">0 to 1</option>
+          <option value="minus-one-to-one">−1 to 1</option>
+          <option value="zero-255">0 to 255</option>
+        </select>
+        <small class="ai-model-contract">
+          Compatible models use float32 NCHW RGB and mask inputs ([1,3,H,W] and [1,1,H,W]) plus a matching RGB output. Mask 1 means remove. The image is zeroed under the mask before inference; choose the documented input and output ranges. Fixed-size models are tiled locally.
+        </small>
+      </section>
+      <div id="modelNotice" class="ai-notice" role="status">
+        Loading inpainting model settings…
+      </div>
+    </aside>
+
+    <footer class="ai-bottom-bar">
+      <button type="button" id="removeObject" class="primary" disabled>Remove Subject / Object</button>
+      <div class="ai-progress" aria-live="polite">
+        <progress id="progress" max="100" value="0" hidden></progress>
+        <span id="status">Ready</span>
+        <button type="button" id="cancelProcessing" hidden>Cancel</button>
+      </div>
+      <span class="ai-action-spacer"></span>
+      <button type="button" id="saveEdited" disabled>Save to Edited</button>
+      <button type="button" id="saveAs" disabled>Save As…</button>
+      <button type="button" id="apply" disabled>Apply to Editor</button>
+      <button type="button" id="cancel">Close</button>
+    </footer>
+    <script src="core/monosource_console_logs_override.js"></script>
+    <script type="module" src="ai-erase.js"></script>
+  </body>
+</html>

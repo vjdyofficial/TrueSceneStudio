@@ -1,6 +1,6 @@
 {
   "name": "vjdyofficial-truescene",
-  "version": "26.12.23.1",
+  "version": "26.12.23.2",
   "appId": "app.vjdyofficial.media.truescene",
   "productName": "TrueScene Studio",
   "description": "TrueScene Studio - A Photo Manipulation, Color Grade and LUT Creator for the photos transforming to what can see in real world.",
@@ -28,6 +28,27 @@
           "name": "TrueScene Adjustment Preset",
           "description": "TrueScene Adjustment Preset",
           "icon": "icons/fileformat/iconfile_adjustment.ico",
+          "role": "Editor"
+        },
+        {
+          "ext": "tflite",
+          "name": "TrueScene TensorFlow Lite",
+          "description": "TrueScene TensorFlow Lite",
+          "icon": "icons/fileformat/iconfile_tflite.ico",
+          "role": "Editor"
+        },
+        {
+          "ext": "onnx",
+          "name": "TrueScene Open Neural Network Exchange",
+          "description": "TrueScene Open Neural Network Exchange",
+          "icon": "icons/fileformat/iconfile_onnx.ico",
+          "role": "Editor"
+        },
+        {
+          "ext": "lmc",
+          "name": "TrueScene GCam LMC Configuration",
+          "description": "TrueScene GCam LMC Configuration",
+          "icon": "icons/fileformat/iconfile_lmc.ico",
           "role": "Editor"
         },
         {
@@ -187,6 +208,7 @@
   "dependencies": {
     "@mediapipe/tasks-vision": "^1.3.0",
     "libraw-wasm": "^1.6.0",
+    "onnxruntime-node": "^1.31.1",
     "sharp": "^0.35.6"
   },
   "devDependencies": {

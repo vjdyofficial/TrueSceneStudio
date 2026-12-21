@@ -13,7 +13,7 @@ export function drawScopes(bitmap, histSvg, vecCanvas) {
   const S = vecCanvas.width;
   const V = new Float32Array(S * S * 3);
 
-  let sumCb = 0, sumCr = 0, samples = 0;
+  let sumCb = 0, sumCr = 0, sumY = 0, samples = 0;
 
   for (let i = 0; i < d.length; i += 4) {
     const r = d[i], g = d[i + 1], b = d[i + 2];
@@ -23,9 +23,11 @@ export function drawScopes(bitmap, histSvg, vecCanvas) {
     H[2][b]++;
     H[3][(r * 54 + g * 183 + b * 19) >> 8]++;
 
+    const y_l = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
     const cb = (-.169 * r - .331 * g + .5 * b) / 255;
     const cr = (.5 * r - .419 * g - .081 * b) / 255;
 
+    sumY += y_l;
     sumCb += cb;
     sumCr += cr;
     samples++;
@@ -43,9 +45,10 @@ export function drawScopes(bitmap, histSvg, vecCanvas) {
 
   // Average vectorscope data
   const vector = {
+    y: samples ? sumY / samples : 0,
     cb: samples ? sumCb / samples : 0,
     cr: samples ? sumCr / samples : 0,
-    samples
+    samples,
   };
 
   document.body.dataset.scopes = 'true';
@@ -107,7 +110,7 @@ export function drawScopes(bitmap, histSvg, vecCanvas) {
 }
 
 // CIE 1931 xy chromaticity diagram: spectral locus, gamut triangles, and the photo's colors
-const LOCUS = [[.1741,.005],[.1566,.0177],[.144,.0297],[.1241,.0578],[.0913,.1327],[.0454,.295],[.0082,.5384],[.0139,.7502],
+export const LOCUS = [[.1741,.005],[.1566,.0177],[.144,.0297],[.1241,.0578],[.0913,.1327],[.0454,.295],[.0082,.5384],[.0139,.7502],
   [.0743,.8338],[.1547,.8059],[.2296,.7543],[.3016,.6923],[.3731,.6245],[.4441,.5547],[.5125,.4866],[.5752,.4242],[.627,.3725],[.6915,.3083],[.719,.2809],[.7347,.2653]];
 export const GAMUTS = {
   sRGB: { p: [[.64,.33],[.3,.6],[.15,.06]], c: '#ffffff' },
@@ -116,7 +119,7 @@ export const GAMUTS = {
   'ProPhoto RGB': { p: [[.7347,.2653],[.1596,.8404],[.0366,.0001]], c: '#b57bff' }
 };
 
-const CIE_SPACES = {
+export const CIE_SPACES = {
   srgb: { name: 'sRGB', m: [.4124, .3576, .1805, .2126, .7152, .0722, .0193, .1192, .9505] },
   adobe: { name: 'Adobe RGB', m: [.5767, .1856, .1882, .2973, .6274, .0753, .027, .0707, .9911] },
   p3: { name: 'Display P3', m: [.4866, .2657, .1982, .229, .6917, .0793, 0, .0451, 1.0439] },

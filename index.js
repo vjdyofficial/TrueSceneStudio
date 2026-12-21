@@ -101,15 +101,23 @@ const scopeObserver = new MutationObserver((records) => {
       }),
     );
 
+    const rgbAverage = ((rgb.r / 255) + (rgb.g / 255) + (rgb.b / 255)) / 3 * 100;
+    const cmykAverage = (cmyk.c + cmyk.m + cmyk.y + cmyk.k) / 4;
+
     document.title =
-      "TrueScene Studio - " +
-      status +
-      " - CB: " +
+      "TrueScene Studio" +
+      " - Y: " +
+      Number(vector.y).toFixed(8) +
+      ", CB: " +
       Number(vector.cb).toFixed(8) +
       ", CR: " +
       Number(vector.cr).toFixed(8) +
       ", Samples: " +
-      Number(vector.samples).toFixed(0);
+      Number(vector.samples).toFixed(0) + 
+      " - RGB: " +
+      Number(rgbAverage).toFixed(0) + "%" + 
+      ", CMYK: " +
+      Number(cmykAverage).toFixed(0) + "%"
   } catch (err) {
     console.warn("TrueScene: Invalid vector data", err);
   }
@@ -164,3 +172,17 @@ ipcRenderer.on("apply-color", (event, color) => {
 
 document.getElementById('undo').onclick = () => { app.undo(); }
 document.getElementById('redo').onclick = () => { app.redo(); }
+
+ipcRenderer.on("zoom", (event, action) => {
+  switch (action) {
+    case "in":
+      document.getElementById("zoomIn").click();
+      break;
+    case "out":
+      document.getElementById("zoomOut").click();
+      break;
+    default:
+      document.getElementById("zoomFit").click();
+      break;
+  }
+})

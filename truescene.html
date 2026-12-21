@@ -71,6 +71,7 @@
     </div>
     <div id="panels"></div>
   </aside>
+  <aside id="libpatcher"></aside>
   <div id="zoomBar">
     <button id="zoomOut" title="Zoom out">
       <img src="icons/monosource/zoom_out.svg" class="tint">
@@ -93,6 +94,7 @@
     <button id="compareToggle" type="button" aria-pressed="false" disabled>Before / After</button>
     <label id="compareControl" title="Drag to reveal before or after"><input id="compareRange" type="range" min="0" max="100" value="50" disabled></label>
   </div>
+<script src="core/monosource_console_logs_override.js"></script>
 <script>
 const worker = new Worker('truescene-worker.js');
 const viewCanvas = document.getElementById('view'), viewportBox = document.getElementById('viewport');
@@ -189,14 +191,14 @@ else window.addEventListener('resize', fitPreviewCanvas);
 
 const state = {}; // every edit of the current photo (saved per image)
 window.currentCrop = null;
-const send = params => { Object.assign(state, params); window.currentCrop = state.crop || null; worker.postMessage({ type: 'params', params }); window.onEdit?.(); window.dispatchEvent(new Event('truescene:edit')); };
+const send = params => { Object.assign(state, params); window.currentCrop = state.crop || null; const renderParams = { ...params }; delete renderParams.gcam; if (Object.keys(renderParams).length) worker.postMessage({ type: 'params', params: renderParams }); if (Object.hasOwn(params, 'lutAmt')) { controls.lutAmt?.set(state.lutAmt); window.dispatchEvent(new CustomEvent('truescene:lut-amount', { detail: { value: state.lutAmt } })); } window.onEdit?.(); window.dispatchEvent(new Event('truescene:edit')); };
 const download = (blob, name) => { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000); };
 worker.onmessage = ({ data: m }) => {
   if (m.type === 'rendering') notify('render', 'busy', 'Rendering…');
   else if (m.type === 'rendered') {
     notify('render', 'done', 'Ready');
     setPreviewDimensions(m);
-    refreshBeforeAfter();
+    if (m.previewScale >= 1) refreshBeforeAfter();
   } else if (m.type === 'dimensions') setPreviewDimensions(m);
   else if (m.type === 'webgl-context-lost') notify('render', 'error', 'WebGL2 context lost; attempting recovery…');
   else if (m.type === 'error') notify('app', 'error', m.message);
@@ -216,24 +218,39 @@ const ranges = [['S','Shadows'],['M','Midtones'],['H','Highlights'],['G','Global
 const PANELS = {
   Basic: [['exposure','Exposure',-5,5],['contrast','Contrast'],['highlights','Highlights'],['shadows','Shadows'],['whites','Whites'],['blacks','Blacks'],['brightness','Brightness']],
   Grid: [], // built by truescene-overlay.js
+  Perspective: [['perspX','X position'],['perspY','Y position'],['perspZ','Z position'],['vertical','Vertical tilt'],['horizontal','Horizontal tilt'],
+    ['rotate','Rotate',-45,45],['skew','Skew'],['scale','Scale',.5,2,1]],
+  'Color Palette': [],
   Color: [['temp','Temperature'],['tint','Tint'],['vibrance','Vibrance'],['saturation','Saturation'],['lutAmt','LUT amount',0,1,1]],
   'Color Equalizer': [],   // built by colorMixer() in truescene-ui.js
   'Color Grading': [],     // built by colorGrading() in truescene-ui.js
-  'Color Palette': [],
   Selective: [],
   Detail: [['sharpen','Sharpen / blur',-1,1],['sharpenEdges','Sharpen edges',0,1],['structure','Structure',0,1]],
-  Perspective: [['perspX','X position'],['perspY','Y position'],['perspZ','Z position'],['vertical','Vertical tilt'],['horizontal','Horizontal tilt'],
-    ['rotate','Rotate',-45,45],['skew','Skew'],['scale','Scale',.5,2,1]],
   Effects: [
     ['noise','Noise reduction',0,1,0,'Noise reduction'], ['noiseColor','Color noise',0,1,.5],
-    ['glow','Glow',0,1,0,'Glow'], ['glowSize','Size',0,1,.5],
-    ['texture','Texture',-1,1,0,'Texture'], ['texSize','Size',0,1,.5],
-    ['dehaze','Dehaze',-1,1,0,'Dehaze'], ['dehSize','Size',0,1,.5],
-    ['vignette','Vignette',-1,1,0,'Vignette'], ['vigSize','Size',0,1,.25], ['vigFeather','Feather',0,1,.75],
-    ['grain','Grain',0,1,0,'Grain'], ['grainSize','Size',0,1,0],
     ['pix','Pixelate',0,1,0,'Pixelate'],
-    ['drama','Drama',0,1,0,'Drama'], ['dramaClarity','Drama detail',0,1,.6], ['dramaDesat','Drama fade color',0,1,.3],
-    ['fog','Fog',0,1,0,'Fog'], ['fogHeight','Fog height',0,1.3,1.3], ['fogPatch','Fog patchiness',0,1,.3]],
+    ],
+  'Glow': [
+    ['glow','Strength',0,1,0], ['glowSize','Size',0,1,.5]
+  ],
+  'Texture': [
+    ['texture','Strength',-1,1,0], ['texSize','Size',0,1,.5]
+  ],
+  'Dehaze': [
+    ['dehaze','Strength',-1,1,0], ['dehSize','Size',0,1,.5]
+  ],
+  'Grain': [
+    ['grain','Strength',0,1,0], ['grainSize','Size',0,1,0]
+  ],
+  'Vignette': [
+    ['vignette','Strength',-1,1,0], ['vigSize','Size',0,1,.25], ['vigFeather','Feather',0,1,.75], ['vigRound','Roundness',0,1,0]
+  ],
+  'Drama': [
+    ['drama','Strength',0,1,0], ['dramaClarity','Drama detail',0,1,.6], ['dramaDesat','Drama fade color',0,1,.3]
+  ],
+  'Fog': [
+    ['fog','Strength',0,1,0], ['fogHeight','Fog height',0,1.3,1.3], ['fogPatch','Fog patchiness',0,1,.3]
+  ],
   'Gradient Map': [['duo','Mix',0,1,0],['duoBal','Balance',-1,1,0],['duoCon','Contrast',0,1,0]],
   'Double exposure': [['dx','Strength',0,1,0]],
   'Brush mask': [],
@@ -244,7 +261,7 @@ const PANELS = {
   Bloom: { bypass: 'bloom', s: [['bloom','Strength',0,1],['bloomSize','Size',0,1,.5],['bloomRange','Source range',0,1,.7],['bloomSoft','Softness',0,1,.3]] },
   Halation: { bypass: 'hal', s: [['hal','Strength',0,1],['halSize','Size',0,1,.4],['halHardness','Hardness',0,1,.5],['halGrainless','Grainless',0,1,1],
     ['halSrc','Source range',0,1,.75],['halDst','Destination range',0,1,.5],['halShift','Global shift',0,1],['halHue','Hue',0,360,10]] },
-  'Chromatic Aberration': { bypass: 'ca', s: [['ca','Strength',0,1],['caFall','Falloff',0,4,2],['caBal','Color balance'],['caAna','Anamorphic',0,1]] },
+  'Chromatic Aberration': { bypass: 'ca', s: [['ca','Strength',0,1],['caFall','Falloff',0,4,2,'0 less · 200 normal · 400 more'],['caBal','Color balance'],['caAna','Anamorphic',0,1]] },
   'Depth of field': { bypass: 'dof', s: [['dof','Blur',0,1],['dofFeather','Edge feather',0,1,.25],['dofBokeh','Bokeh highlights',0,1,.3],
     ['dofNear','Near',0,1,0], ['dofFar','Far',0,1,1], ['dofSens','Mask sensitivity',0,1,.5],['dofGrow','Expand / shrink mask']] },
   'Lens blur': { bypass: 'lens', s: [['lens','Blur',0,1],['lensSize','Sharp area',0,1,.15],['lensTrans','Transition',0,1,.25],
@@ -277,7 +294,7 @@ const setEditorEnabled = enabled => {
   document.body.dataset.fileOpen = String(enabled);
   compareToggle.disabled = !enabled;
   compareRange.disabled = !enabled;
-  if (!enabled) setComparison(false);
+  if (!enabled) { setComparison(false); window.sendMonitor?.(null); }
 };
 setEditorEnabled(false);
 window.addEventListener('truescene:file', ({ detail }) => setEditorEnabled(!!detail?.open));
@@ -304,6 +321,27 @@ for (const [title, p] of Object.entries(PANELS)) {
   }
   box[title] = d.appendChild(document.createElement('div')); root.append(d);
 }
+// RAW-only controls live immediately above Basic and remain part of preset state.
+const rawPanel = document.createElement('details');
+rawPanel.className = 'ts-raw-adjustment';
+rawPanel.open = true;
+rawPanel.hidden = true;
+rawPanel.innerHTML = '<summary><img src="icons/monosource/raw.svg" class="tint details_icon"><span>RAW Adjustment</span></summary>';
+for (const [key, label, min, max, def] of [
+  ['rawExposureComp', 'Exposure', -5, 5, 0],
+  ['rawHighlightsComp', 'Highlights', -2, 2, 0],
+  ['rawShadowComp', 'Shadow Fix', -2, 2, 0],
+]) {
+  const row = slider(label, min, max, def, value => send({ [key]: value }));
+  controls[key] = { set: row.set, def };
+  rawPanel.append(row);
+}
+root.insertBefore(rawPanel, root.firstElementChild);
+window.addEventListener('truescene:file', ({ detail }) => {
+  const f = detail?.file;
+  const raw = !!detail?.open && !!f && /\.(dng|nef|nrw|cr2|cr3|crw|arw|raf|orf|rw2|pef|srw|raw|rwl|3fr|iiq)$/i.test(f.name || '');
+  rawPanel.hidden = !raw;
+});
 
 box['Gradient mask'].innerHTML = `<div class="gradient-mask-tabs" role="tablist" aria-label="Gradient mask">
     ${[1, 2, 3, 4].map(n => `<button type="button" class="tab${n === 1 ? ' active' : ''}" data-gradient="${n}" role="tab" aria-selected="${n === 1}">${n}</button>`).join('')}
@@ -1129,40 +1167,96 @@ import('./truescene-library.js').then(lib => {
     notify('open', 'done', 'File closed');
     return true;
   };
+  window.require?.('electron')?.ipcRenderer?.on('truescene:ai-erase-apply', async (_event, request) => {
+    try {
+      const { payload, requestId } = request || {};
+      if (!current || window.lastFile?.name !== payload?.sourceName)
+        throw new Error('The active editor image no longer matches the AI Erase source.');
+      const width = Number(payload.width), height = Number(payload.height);
+      const data = payload.data;
+      if (!Number.isInteger(width) || !Number.isInteger(height) ||
+          !ArrayBuffer.isView(data) || data.byteLength !== width * height * 4)
+        throw new Error('The AI Erase result has invalid image data.');
+      clearTimeout(saveTimer);
+      await lib.saveEdits(current, state);
+      const preservedEdits = structuredClone(state);
+      const canvas = new OffscreenCanvas(width, height);
+      const context = canvas.getContext('2d');
+      context.putImageData(new ImageData(new Uint8ClampedArray(data), width, height), 0, 0);
+      const blob = await canvas.convertToBlob({ type: 'image/png' });
+      const base = payload.sourceName.replace(/\.[^.]+$/, '');
+      const output = new File([blob], `${base}-AI-Erased-${Date.now()}.png`, { type: 'image/png' });
+      const generation = ++imageGeneration;
+      setEditorEnabled(false);
+      window.dispatchEvent(new CustomEvent('truescene:file', { detail: { open: false } }));
+      current = null;
+      window.currentImageName = null;
+      exports.source(output);
+      if (!(await loadImageFile(output)))
+        throw new Error('The reconstructed image could not be loaded into the editor.');
+      if (generation !== imageGeneration) throw new Error('The active image changed during Apply.');
+      await applyState(preservedEdits);
+      current = output.name;
+      window.currentImageName = output.name;
+      window.lastFile = output;
+      window.SRC_THISONE = output;
+      localStorage.removeItem('SRC_PREVIOUS');
+      setEditorEnabled(true);
+      window.dispatchEvent(new CustomEvent('truescene:file', { detail: { open: true, file: output } }));
+      window.onEdit?.();
+      notify('open', 'done', 'AI Erase result applied to the editor.');
+      window.require('electron').ipcRenderer.send('truescene:ai-erase-apply-result', {
+        requestId,
+        ok: true,
+      });
+    } catch (error) {
+      console.error('Could not apply AI Erase result:', error);
+      window.require('electron').ipcRenderer.send('truescene:ai-erase-apply-result', {
+        requestId: request?.requestId,
+        ok: false,
+        error: error.message,
+      });
+      notify('app', 'error', `Could not apply AI Erase result: ${error.message}`);
+    }
+  });
   window.rollback = async (steps = 1) => { const p = current && await lib.rollback(current, steps); if (p) applyState(p); };
 
-  // LUT library panel: imported .cube files, click to apply, Remove deletes the file
+  // LUT library panel: use the same card layout and fixed preview source as Presets.
   window.currentEdits = () => state;
-  const lutPanel = document.createElement('details'); lutPanel.innerHTML = '<summary><img src="icons/monosource/luts.svg" class="tint details_icon"><span>LUTs</span></summary><div id="lutList"></div>';
+  const lutPanel = document.createElement('details');
+  lutPanel.className = 'ts-preset-panel ts-lut-panel';
+  lutPanel.innerHTML = '<summary><img src="icons/monosource/luts.svg" class="tint details_icon"><span>LUTs</span></summary><div id="lutList" class="preset-panel-list"></div>';
   box.Color.parentNode.after(lutPanel);
-  // LUT cards: horizontal strip, each with a preview of the current photo
   let lutRun = 0;
+  let lutPreviewBitmap;
+  async function getLutPreviewBitmap() {
+    if (lutPreviewBitmap) return lutPreviewBitmap;
+    const image = new Image();
+    image.src = 'images/preview.jpg';
+    await image.decode();
+    lutPreviewBitmap = await createImageBitmap(image, { resizeWidth: 256, resizeHeight: 256 });
+    return lutPreviewBitmap;
+  }
   async function lutThumb(name) {
-    const c = document.createElement('canvas'); c.width = 112; c.height = 74;
-    const g = c.getContext('2d', { willReadFrequently: true });
-    const fade = g.createLinearGradient(0, 0, 112, 74);
-    ['#111', '#c44', '#cb5', '#4a7', '#47c', '#eee'].forEach((col, i) => fade.addColorStop(i / 5, col));
-    g.fillStyle = fade; g.fillRect(0, 0, 112, 74); // used when the photo cannot be drawn (RAW)
-    try {
-      const b = await createImageBitmap(window.lastFile, { resizeWidth: 112 });
-      const scale = Math.min(1, 112 / b.width, 74 / b.height), w = b.width * scale, h = b.height * scale;
-      g.drawImage(b, (112 - w) / 2, (74 - h) / 2, w, h);
-      b.close();
-    } catch {}
-    if (name) try {
-      const { size, data } = parseCube(await lib.readLut(name)), img = g.getImageData(0, 0, 112, 74), p = img.data;
-      const at = v => Math.round(v / 255 * (size - 1));
-      for (let i = 0; i < p.length; i += 4) {
-        const o = (at(p[i]) + size * (at(p[i + 1]) + size * at(p[i + 2]))) * 3;
-        for (let k = 0; k < 3; k++) p[i + k] = data[o + k] * 255;
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 256;
+    const g = canvas.getContext('2d', { willReadFrequently: true });
+    const source = await getLutPreviewBitmap();
+    g.drawImage(source, 0, 0, 256, 256);
+    if (name) {
+      const { size, data } = parseCube(await lib.readLut(name));
+      const image = g.getImageData(0, 0, 256, 256), px = image.data;
+      const at = v => Math.max(0, Math.min(size - 1, Math.round(v / 255 * (size - 1))));
+      for (let i = 0; i < px.length; i += 4) {
+        const o = (at(px[i]) + size * (at(px[i + 1]) + size * at(px[i + 2]))) * 3;
+        for (let k = 0; k < 3; k++) px[i + k] = Math.round(Math.max(0, Math.min(1, data[o + k])) * 255);
       }
-      g.putImageData(img, 0, 0);
-    } catch (err) { console.warn(name, err.message); }
+      g.putImageData(image, 0, 0);
+    }
     const preview = document.createElement('img');
-    preview.width = 112; preview.height = 74;
-    preview.style.cssText = 'display:block;width:112px;height:74px;object-fit:contain;border-radius:4px';
-    preview.alt = name ? `Preview of ${name}` : 'Original photo preview';
-    preview.src = c.toDataURL('image/png');
+    // Let the shared card CSS control the thumbnail's square aspect ratio.
+    preview.alt = name ? `Preview of ${name}` : 'Original preview';
+    preview.src = canvas.toDataURL('image/jpeg', 0.9);
     return preview;
   }
   async function confirmRemove(message) {
@@ -1172,22 +1266,27 @@ import('./truescene-library.js').then(lib => {
   async function refreshLuts() {
     const run = ++lutRun, cards = [];
     for (const n of ['', ...await lib.listLuts()]) {
-      const card = document.createElement('div'), title = n ? n.replace(/\.cube$/i, '') : 'None';
-      card.style.cssText = `flex:none;width:112px;padding:4px;border-radius:6px;cursor:pointer;border:2px solid ${(state.lut || '') === n ? '#4a90d9' : 'transparent'}`;
-      const label = document.createElement('div'); label.textContent = label.title = title;
-      label.style.cssText = 'overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin:4px 0';
-      card.append(await lutThumb(n), label); card.onclick = () => setLut(n || null);
+      const card = document.createElement('button');
+      card.type = 'button';
+      card.className = 'preset-panel-card';
+      card.title = n ? n.replace(/\.cube$/i, '') : 'None';
+      card.setAttribute('aria-pressed', String((state.lut || '') === n));
+      const label = document.createElement('span');
+      label.textContent = n ? n.replace(/\.cube$/i, '') : 'None';
+      card.append(await lutThumb(n), label);
+      card.onclick = () => setLut(n || null);
       cards.push(card);
     }
-    if (run !== lutRun) return; // a newer refresh is on its way
-    const list = $('lutList'); list.style.cssText = 'display:flex;gap:6px;overflow-x:auto;padding-bottom:6px';
+    if (run !== lutRun) return;
+    const list = $('lutList');
     list.replaceChildren(...cards);
   }
   async function setLut(name, record = true) {
     if (name) { try { const { size, data } = parseCube(await lib.readLut(name)); worker.postMessage({ type: 'lut', size, data }, [data.buffer]); }
-      catch (err) { console.error(err.message); return; } }
+      catch (err) { console.error(`Cannot load LUT "${name}":`, err); notify('lut', 'error', `Cannot load LUT "${name}": ${err.message}`); return false; } }
     else worker.postMessage({ type: 'lutClear' });
     if (record) send({ lut: name }); else state.lut = name; refreshLuts();
+    return true;
   }
   // the presets dialog's LUT manager uses these
   window.refreshLuts = refreshLuts;
@@ -1207,6 +1306,7 @@ let timer;
 worker.addEventListener('message', ({ data: m }) => {
   if (m.type !== 'rendered' || document.body.dataset.fileOpen !== 'true') return;
   clearTimeout(timer);
+  if (m.previewScale < 1) return;
   const revision = ++paletteRevision;
   timer = setTimeout(async () => {
     let bitmap;
@@ -1215,6 +1315,7 @@ worker.addEventListener('message', ({ data: m }) => {
       ({ bitmap } = await snapshot(256));
       if (document.body.dataset.fileOpen !== 'true') { bitmap.close(); return; }
       curveView.setHistogram(drawScopes(bitmap, $('hist'), $('vec')));
+      window.sendMonitor?.();
       drawCIE(bitmap, $('cie'), $('cieSvg'));
       if (palettePrefs.enabled && palettePrefs.source === 'photo' && revision === paletteRevision) {
         try { showPalette(extractPalette(bitmap, palettePrefs.seed, palettePrefs.count)); }
@@ -1241,7 +1342,7 @@ window.addEventListener('truescene:proof-change', async () => {
   let bitmap;
   try {
     ({ bitmap } = await snapshot(256));
-    if (document.body.dataset.fileOpen === 'true') drawCIE(bitmap, $('cie'), $('cieSvg'));
+    if (document.body.dataset.fileOpen === 'true') { drawCIE(bitmap, $('cie'), $('cieSvg')); window.sendMonitor?.(); }
   } catch (error) {
     console.error('CIE proof synchronization failed:', error);
     notify('app', 'error', `CIE proof synchronization failed: ${error.message}`);
@@ -1258,6 +1359,7 @@ window.addEventListener('truescene:proof-change', async () => {
 (await import('./truescene-double.js')).start({ worker, send, loaders, box });
 (await import('./truescene-crop.js')).start({ state, send, loaders, viewEl: document.getElementById('view'), worker });
 (await import('./truescene-presets.js')).start({ state, send, loaders, box, parseCube });
+(await import('./truescene-gcam-panel.js')).start({ state, send, loaders, box, worker, container: document.querySelector('#libpatcher .gcam-host') });
 (await import('./truescene-brush.js')).start({ state, send, box, viewEl: document.getElementById('view'), worker, loaders });
 const toolButtons = [...document.querySelectorAll('#tools button')];
 toolButtons.forEach((button, index) => {
@@ -1273,7 +1375,8 @@ const dv = depthView(box['Depth of field'], worker, snapshot);
 const dofVal = key => +document.querySelector(`[data-layout="${key}"]`).value;
 worker.addEventListener('message', ({ data: m }) => {
   if (m.type !== 'rendered' || document.body.dataset.fileOpen !== 'true') return;
-  dv.range(dofVal('Near'), dofVal('Far')); dv.request();
+  dv.range(dofVal('Near'), dofVal('Far'));
+  if (m.previewScale >= 1) dv.request();
 });
 
 // ---- Canvas Zoom and Pan ----
@@ -1374,6 +1477,7 @@ nav.onpointerup = nav.onpointercancel = () => { viewport.style.removeProperty('-
 nav.onpointermove = navMove;
 worker.addEventListener('message', async ({ data: m }) => {
   if (m.type !== 'rendered' || document.body.dataset.fileOpen !== 'true') return;
+  if (m.previewScale < 1) return;
   let bitmap;
   try {
     ({ bitmap } = await snapshot(200));
@@ -1533,7 +1637,7 @@ window.addEventListener('blur', () => {
 // Pan only with middle mouse or Space + left mouse.
 // Normal left clicks remain available to editing tools.
 viewEl.addEventListener('pointerdown', e => {
-  const panGesture = e.button === 1 || (e.button === 0 && spacePressed);
+  const panGesture = e.button === 1 || (e.button === 0);
 
   if (!panGesture || zoom <= 1) return;
 

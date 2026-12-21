@@ -2,9 +2,9 @@
 const req = globalThis.require, fs = req('fs'), fsp = fs.promises, path = req('path'), os = req('os');
 const appData = process.env.APPDATA
   || (process.platform === 'darwin' ? path.join(os.homedir(), 'Library', 'Application Support') : path.join(os.homedir(), '.config'));
-export const ROOT = path.join(appData, 'TrueScene Studio'), EDITS = path.join(ROOT, 'edits'), LUTS = path.join(ROOT, 'luts'), BRUSH_MASKS = path.join(ROOT, 'brush-masks');
+export const ROOT = path.join(appData, 'TrueScene Studio'), EDITS = path.join(ROOT, 'edits'), LUTS = path.join(ROOT, 'luts'), BRUSH_MASKS = path.join(ROOT, 'brush-masks'), LMC_CONFIGS = path.join(ROOT, 'lmc-configs');
 export const DEFAULT_EXPORT = path.join(os.homedir(), 'Documents', 'VJDY Official', 'Truescene', 'Exported');
-for (const d of [EDITS, LUTS, BRUSH_MASKS]) fs.mkdirSync(d, { recursive: true });
+for (const d of [EDITS, LUTS, BRUSH_MASKS, LMC_CONFIGS]) fs.mkdirSync(d, { recursive: true });
 
 // Edits: <appData>/TrueScene Studio/edits/<image name>.json — current params + up to 30 earlier versions
 const editPath = name => path.join(EDITS, `${name}.json`);
@@ -58,6 +58,20 @@ export const listLuts = async () => (await fsp.readdir(LUTS)).filter(f => /\.cub
 export async function importLut(file) { await fsp.writeFile(path.join(LUTS, file.name), Buffer.from(await file.arrayBuffer())); return file.name; }
 export const readLut = name => fsp.readFile(path.join(LUTS, name), 'utf8');
 export const removeLut = name => fsp.unlink(path.join(LUTS, name));
+
+// Keep source XML outside localStorage so large camera configs cannot exhaust browser storage.
+const lmcConfigPath = name => {
+  const file = path.basename(String(name));
+  if (!/^lmc-[\w.-]+\.xml$/i.test(file)) throw new Error('Invalid LMC config file name');
+  return path.join(LMC_CONFIGS, file);
+};
+export async function saveLmcConfig(name, text) {
+  if (typeof text !== 'string' || !text.trim()) throw new Error('LMC config XML is empty');
+  await fsp.writeFile(lmcConfigPath(name), text, 'utf8');
+  return path.basename(name);
+}
+export const readLmcConfig = name => fsp.readFile(lmcConfigPath(name), 'utf8');
+export const removeLmcConfig = name => fsp.unlink(lmcConfigPath(name));
 
 // Open an image straight from a path on disk (keeps the file date for the watermark)
 export async function fileFromPath(p) {

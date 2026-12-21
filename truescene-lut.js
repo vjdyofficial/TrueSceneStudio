@@ -2,6 +2,51 @@
 const KEY = 'truescene.lut';
 const PREVIEW = 320;
 
+export function formatCubeTitle(cube, title) {
+  const safeTitle = String(title || 'TrueScene LUT').replace(/["\r\n]/g, ' ').trim();
+  const titleLine = `TITLE "${safeTitle}"`;
+  return /^TITLE .*$/m.test(cube)
+    ? cube.replace(/^TITLE .*$/m, titleLine)
+    : `${titleLine}\n${cube}`;
+}
+
+export function haldImage(text, level) {
+  if (!Number.isInteger(level) || level < 2 || level > 16) throw new Error('Hald level must be between 2 and 16.');
+  const values = [];
+  for (const line of text.split(/\r?\n/)) {
+    const parts = line.trim().split(/\s+/);
+    if (parts.length === 3 && parts.every(value => value !== '' && Number.isFinite(Number(value))))
+      values.push(...parts.map(Number));
+  }
+  const n = Math.round(Math.cbrt(values.length / 3));
+  if (n < 2 || values.length !== n ** 3 * 3) throw new Error('Invalid or empty .cube LUT.');
+  const m = level * level, side = level ** 3;
+  const img = new ImageData(side, side), at = [];
+  for (let i = 0; i < m; i++) {
+    const x = i / (m - 1) * (n - 1), lo = Math.min(n - 2, Math.floor(x));
+    at.push([lo, x - lo]);
+  }
+  let p = 0;
+  for (let b = 0; b < m; b++) for (let g = 0; g < m; g++) for (let r = 0; r < m; r++, p += 4) {
+    const [ri, rf] = at[r], [gi, gf] = at[g], [bi, bf] = at[b], o = (bi * n * n + gi * n + ri) * 3;
+    for (let c = 0; c < 3; c++) {
+      const mix = k => values[o + k + c] + (values[o + k + 3 + c] - values[o + k + c]) * rf;
+      const lo = mix(0) + (mix(n * 3) - mix(0)) * gf;
+      const hi = mix(n * n * 3) + (mix(n * n * 3 + n * 3) - mix(n * n * 3)) * gf;
+      img.data[p + c] = Math.round(Math.max(0, Math.min(1, lo + (hi - lo) * bf)) * 255);
+    }
+    img.data[p + 3] = 255;
+  }
+  return { img, side };
+}
+
+export async function cubeToHaldPng(text, level) {
+  const { img, side } = haldImage(text, level);
+  const canvas = new OffscreenCanvas(side, side);
+  canvas.getContext('2d').putImageData(img, 0, 0);
+  return new Uint8Array(await (await canvas.convertToBlob({ type: 'image/png' })).arrayBuffer());
+}
+
 export function start({ dialog, show }) {
   const P = { format: 'cube', size: 33, level: 8, grid: true, gridN: 8, title: 'file', custom: '' };
   try { Object.assign(P, JSON.parse(localStorage.getItem(KEY))); } catch {}
@@ -55,34 +100,6 @@ export function start({ dialog, show }) {
       g.stroke();
     }
   };
-
-  // Build the Hald CLUT image data from a .cube text.
-  function haldImage(text, level) {
-    const v = [];
-    for (const line of text.split('\n')) {
-      const c = line.trim().split(/\s+/).map(Number);
-      if (c.length === 3 && c.every(Number.isFinite)) v.push(...c);
-    }
-    const n = Math.round(Math.cbrt(v.length / 3));
-    if (n < 2) throw new Error('empty LUT');
-    const m = level * level, side = level ** 3;
-    const img = new ImageData(side, side), at = [];
-    for (let i = 0; i < m; i++) { // where each output step falls in the source cube
-      const x = i / (m - 1) * (n - 1), lo = Math.min(n - 2, Math.floor(x));
-      at.push([lo, x - lo]);
-    }
-    let p = 0;
-    for (let b = 0; b < m; b++) for (let g = 0; g < m; g++) for (let r = 0; r < m; r++, p += 4) {
-      const [ri, rf] = at[r], [gi, gf] = at[g], [bi, bf] = at[b], o = (bi * n * n + gi * n + ri) * 3;
-      for (let c = 0; c < 3; c++) {
-        const mix = k => v[o + k + c] + (v[o + k + 3 + c] - v[o + k + c]) * rf;
-        const lo = mix(0) + (mix(n * 3) - mix(0)) * gf, hi = mix(n * n * 3) + (mix(n * n * 3 + n * 3) - mix(n * n * 3)) * gf;
-        img.data[p + c] = Math.round((lo + (hi - lo) * bf) * 255);
-      }
-      img.data[p + 3] = 255;
-    }
-    return { img, side };
-  }
 
   const drawPreview = text => {
     try {
@@ -148,13 +165,6 @@ export function start({ dialog, show }) {
     window.lutWorker.postMessage({ type: 'exportCube', size });
   };
 
-  async function hald(text, level) {
-    const { img, side } = haldImage(text, level);
-    const canvas = new OffscreenCanvas(side, side);
-    canvas.getContext('2d').putImageData(img, 0, 0);
-    return new Uint8Array(await (await canvas.convertToBlob({ type: 'image/png' })).arrayBuffer());
-  }
-
   const lutTitle = () => {
     const f = window.lastFile;
     let full = f?.path;
@@ -162,27 +172,38 @@ export function start({ dialog, show }) {
     const text = P.title === 'custom' ? P.custom.trim() : P.title === 'path' ? full : '';
     return (text || base).replace(/["\r\n]/g, ' ');
   };
-  const setTitle = cube => `TITLE "${lutTitle()}"\n${cube.replace(/^TITLE .*\r?\n/m, '')}`;
+  window.previewCubeText = drawPreview;
+  window.exportCubeText = async (cube, options = {}) => {
+    const title = options.title || lutTitle();
+    const png = (options.format || P.format) === 'hald';
+    const level = +(options.level || P.level);
+    const data = png ? await cubeToHaldPng(cube, level) : formatCubeTitle(cube, title);
+    const requestedName = options.name || base;
+    const name = png
+      ? /\.png$/i.test(requestedName)
+        ? requestedName
+        : `${requestedName.replace(/\.cube$/i, '')}_hald${level}.png`
+      : requestedName.replace(/\.(?:cube|png)$/i, '.cube');
+    const ipc = window.require?.('electron')?.ipcRenderer;
+    if (ipc) {
+      return png
+        ? ipc.invoke('truescene:export-hald', { name, data })
+        : ipc.invoke('truescene:export-cube', { name, text: data });
+    }
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([data], { type: png ? 'image/png' : 'text/plain' }));
+    a.download = name;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    return name;
+  };
 
   window.saveCube = async cube => {
     try {
-      const png = P.format === 'hald';
-      const data = png ? await hald(cube, +P.level) : setTitle(cube);
-      // a custom title also names the file
       const stem = P.title === 'custom' && P.custom.trim() ? P.custom.trim().replace(/[\\/:*?"<>|]/g, '_') : base;
+      const png = P.format === 'hald';
       const name = png ? `${stem}_hald${P.level}.png` : `${stem}.cube`;
-      let saved;
-      const ipc = window.require?.('electron').ipcRenderer;
-      try {
-        saved = png
-          ? await ipc.invoke('truescene:export-hald', { name, data })
-          : await ipc.invoke('truescene:export-cube', { name, text: data });
-      } catch { // no handler yet: normal download
-        const a = document.createElement('a');
-        a.href = URL.createObjectURL(new Blob([data], { type: png ? 'image/png' : 'text/plain' }));
-        a.download = name; a.click();
-        setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-      }
+      const saved = await window.exportCubeText(cube, { name, title: lutTitle(), format: P.format, level: +P.level });
       if (saved === null) notify('cube', 'canceled', 'LUT export canceled');
       else notify('cube', 'done', `Exported ${name}`);
     } catch (err) { notify('cube', 'error', `LUT export failed: ${err.message}`); }

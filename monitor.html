@@ -1,0 +1,346 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TrueScene Color Monitor</title>
+<link rel="stylesheet" href="monitor.css">
+</head>
+<body>
+  <div id="top">
+    <button class="lay" data-l="one" title="One scope"><svg viewBox="0 0 16 14"><rect x="1" y="1" width="14" height="12" rx="1"/></svg></button>
+    <button class="lay" data-l="cols" title="Two scopes side by side"><svg viewBox="0 0 16 14"><rect x="1" y="1" width="14" height="12" rx="1"/><path d="M8 1v12"/></svg></button>
+    <button class="lay" data-l="rows" title="Two scopes stacked"><svg viewBox="0 0 16 14"><rect x="1" y="1" width="14" height="12" rx="1"/><path d="M1 7h14"/></svg></button>
+    <button class="lay" data-l="grid" title="Four scopes"><svg viewBox="0 0 16 14"><rect x="1" y="1" width="14" height="12" rx="1"/><path d="M8 1v12M1 7h14"/></svg></button>
+  </div>
+  <div id="grid"></div>
+
+<script type="module">
+import { LOCUS, GAMUTS, CIE_SPACES } from './truescene-scopes.js';
+const { ipcRenderer } = window.require('electron');
+
+const $ = (s, r = document) => r.querySelector(s);
+const KEY = 'truescene.monitor2';
+const GOLD = '#8a7424', GOLD_T = '#d6a82a';
+const TYPES = { cie: 'CIE Chromaticity', wave: 'Waveform', vec: 'Vectorscope', hist: 'Histogram' };
+const DEFAULTS = {
+  hist: { ch: [true, true, true, false], log: true, fill: false },
+  wave: { mode: 'overlay' },
+  vec: {},
+  cie: { space: 'follow' },
+};
+const COUNT = { one: 1, cols: 2, rows: 2, grid: 4 };
+const CH_COL = ['#ff4a4a', '#3fd35f', '#4f86ff', '#e8e8e8'], CH_NAME = ['R', 'G', 'B', 'L'];
+const SPACE_LIST = [['follow', 'Follow app'], ['srgb', 'sRGB'], ['adobe', 'Adobe RGB'], ['p3', 'Display P3'], ['prophoto', 'ProPhoto RGB']];
+
+// ---- saved layout and options ----
+const P = { layout: 'grid', panels: ['cie', 'wave', 'vec', 'hist'].map(type => ({ type, o: {} })) };
+try {
+  const s = JSON.parse(localStorage.getItem(KEY));
+  if (s && s.layout in COUNT && Array.isArray(s.panels) && s.panels.length === 4 && s.panels.every(p => p && p.type in TYPES)) Object.assign(P, s);
+  else { // first run: carry over the histogram options from the single-histogram version
+    const old = JSON.parse(localStorage.getItem('truescene.monitor'));
+    if (old) P.panels[3].o = { ch: old.ch, log: old.log, fill: old.fill };
+  }
+} catch {}
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify(P)); } catch {} };
+const optsOf = cfg => {
+  const o = Object.assign({}, DEFAULTS[cfg.type], cfg.o);
+  if (!Array.isArray(o.ch) || o.ch.length !== 4) o.ch = DEFAULTS.hist.ch;
+  return o;
+};
+
+// ---- data from the editor: a rendered snapshot { w, h, pixels (RGBA), space } ----
+let data = null;
+function prep(m) {
+  const px = m.pixels, H = [0, 1, 2, 3].map(() => new Uint32Array(256));
+  for (let i = 0; i < px.length; i += 4) {
+    const r = px[i], g = px[i + 1], b = px[i + 2];
+    H[0][r]++; H[1][g]++; H[2][b]++; H[3][(r * 54 + g * 183 + b * 19) >> 8]++;
+  }
+  m.hist = H; m.total = m.w * m.h;
+  return m;
+}
+ipcRenderer.on('truescene:monitor-data', (_e, m) => {
+  data = m && m.pixels && m.w ? prep(m) : null;
+  panels.forEach(renderPanel);
+});
+
+// ---- panels ----
+const grid = $('#grid');
+let panels = [];
+const resizer = new ResizeObserver(entries => {
+  for (const e of entries) { const p = panels.find(q => q.body === e.target); if (p) renderPanel(p); }
+});
+
+function build() {
+  resizer.disconnect();
+  grid.className = 'l-' + P.layout;
+  grid.replaceChildren();
+  panels = [];
+  for (let i = 0; i < COUNT[P.layout]; i++) panels.push(makePanel(P.panels[i]));
+  document.querySelectorAll('.lay').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.l === P.layout)));
+}
+
+function makePanel(cfg) {
+  const el = document.createElement('section');
+  el.className = 'panel';
+  el.innerHTML = `<div class="head"><select class="type">${Object.entries(TYPES).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select><span class="opts"></span></div>` +
+    `<div class="body"><canvas></canvas><svg font-family="system-ui"></svg><div class="note"></div><div class="empty">No image open</div></div>`;
+  grid.append(el);
+  const p = { cfg, el, body: $('.body', el), canvas: $('canvas', el), svg: $('svg', el), note: $('.note', el), empty: $('.empty', el), optsEl: $('.opts', el), hover: -1 };
+  const sel = $('.type', el);
+  sel.value = cfg.type;
+  sel.onchange = () => { cfg.type = sel.value; cfg.o = {}; p.hover = -1; save(); buildOpts(p); renderPanel(p); };
+  p.svg.addEventListener('pointermove', e => {
+    if (cfg.type !== 'hist') return;
+    const r = p.svg.getBoundingClientRect();
+    p.hover = Math.max(0, Math.min(255, Math.round((e.clientX - r.left) / r.width * 255)));
+    renderPanel(p);
+  });
+  p.svg.addEventListener('pointerleave', () => { if (p.hover >= 0) { p.hover = -1; renderPanel(p); } });
+  buildOpts(p);
+  resizer.observe(p.body);
+  return p;
+}
+
+// per-scope options in the panel header
+function buildOpts(p) {
+  const { cfg, optsEl } = p, o = optsOf(cfg);
+  const set = (k, v) => { cfg.o = Object.assign({}, cfg.o, { [k]: v }); save(); renderPanel(p); };
+  const select = (k, list) => {
+    const s = document.createElement('select');
+    for (const [v, t] of list) s.append(new Option(t, v));
+    s.value = o[k]; s.onchange = () => set(k, s.value);
+    return s;
+  };
+  optsEl.replaceChildren();
+  if (cfg.type === 'hist') {
+    for (let i = 0; i < 4; i++) {
+      const b = document.createElement('button');
+      b.className = 'ch'; b.dataset.i = i; b.style.setProperty('--c', ['#e04848', '#2fae4d', '#4a78f0', '#dcdcdc'][i]);
+      b.textContent = CH_NAME[i]; b.title = ['Red', 'Green', 'Blue', 'Luma'][i];
+      b.setAttribute('aria-pressed', String(o.ch[i]));
+      b.onclick = () => { const ch = optsOf(cfg).ch.slice(); ch[i] = !ch[i]; b.setAttribute('aria-pressed', String(ch[i])); set('ch', ch); };
+      optsEl.append(b);
+    }
+    const scale = select('log', [[true, 'Log'], [false, 'Linear']]);
+    scale.value = String(o.log); scale.onchange = () => set('log', scale.value === 'true');
+    const fill = select('fill', [[false, 'Lines'], [true, 'Filled']]);
+    fill.value = String(o.fill); fill.onchange = () => set('fill', fill.value === 'true');
+    optsEl.append(scale, fill);
+  } else if (cfg.type === 'wave') {
+    optsEl.append(select('mode', [['overlay', 'RGB overlay'], ['parade', 'RGB parade'], ['luma', 'Luma']]));
+  } else if (cfg.type === 'cie') {
+    optsEl.append(select('space', SPACE_LIST));
+  }
+}
+
+function renderPanel(p) {
+  const W = p.body.clientWidth, H = p.body.clientHeight;
+  if (!W || !H) return;
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const cw = Math.round(W * dpr), ch = Math.round(H * dpr);
+  if (p.canvas.width !== cw || p.canvas.height !== ch) { p.canvas.width = cw; p.canvas.height = ch; }
+  const g = p.canvas.getContext('2d');
+  g.clearRect(0, 0, cw, ch);
+  p.svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+  p.empty.hidden = !!data;
+  p.note.textContent = '';
+  const R = { p, W, H, dpr, cw, ch, g, o: optsOf(p.cfg), d: data };
+  ({ hist: drawHist, wave: drawWave, vec: drawVec, cie: drawCie })[p.cfg.type](R);
+}
+
+const pct = (n, total) => total ? (n / total * 100).toFixed(2) + '%' : '–';
+
+// ---------------- Histogram ----------------
+function drawHist({ p, W, H, o, d }) {
+  const top = 8, bot = H - 20;
+  let s = '';
+  for (const v of [0, 32, 64, 96, 128, 160, 192, 224, 255]) {
+    const x = v / 255 * W, anchor = v === 0 ? 'start' : v === 255 ? 'end' : 'middle', tx = v === 0 ? 3 : v === 255 ? W - 3 : x;
+    s += `<line x1="${x}" y1="${top}" x2="${x}" y2="${bot}" stroke="${GOLD}" stroke-opacity=".55"/>` +
+         `<text x="${tx}" y="${H - 6}" font-size="10" fill="${GOLD_T}" text-anchor="${anchor}">${v}</text>`;
+  }
+  s += `<line x1="0" y1="${bot}" x2="${W}" y2="${bot}" stroke="${GOLD}"/>`;
+  if (d) {
+    const on = [0, 1, 2, 3].filter(i => o.ch[i]);
+    // linear ignores the clipped end bins so a spike at 0 or 255 does not flatten the rest
+    const from = o.log ? 0 : 2, to = o.log ? 256 : 254;
+    let max = 1;
+    for (const i of on) for (let b = from; b < to; b++) if (d.hist[i][b] > max) max = d.hist[i][b];
+    const norm = o.log ? n => Math.log1p(n) / Math.log1p(max) : n => Math.min(1, n / max);
+    for (const i of on) {
+      let pts = '';
+      for (let b = 0; b < 256; b++) pts += `${(b / 255 * W).toFixed(1)},${(bot - norm(d.hist[i][b]) * (bot - top)).toFixed(1)} `;
+      s += o.fill
+        ? `<polygon points="0,${bot} ${pts}${W},${bot}" fill="${CH_COL[i]}" fill-opacity=".28" stroke="${CH_COL[i]}" stroke-width="1.2" style="mix-blend-mode:screen"/>`
+        : `<polyline points="${pts}" fill="none" stroke="${CH_COL[i]}" stroke-width="1.2" style="mix-blend-mode:screen"/>`;
+    }
+    if (p.hover >= 0) {
+      const x = p.hover / 255 * W;
+      s += `<line x1="${x}" y1="${top}" x2="${x}" y2="${bot}" stroke="#fff" stroke-opacity=".7"/>`;
+      p.note.textContent = `Level ${p.hover}  ·  ` + on.map(i => `${CH_NAME[i]} ${pct(d.hist[i][p.hover], d.total)}`).join('  ·  ');
+    } else {
+      const lo = Math.max(d.hist[0][0], d.hist[1][0], d.hist[2][0]), hi = Math.max(d.hist[0][255], d.hist[1][255], d.hist[2][255]);
+      p.note.textContent = `Clipping  shadows ${pct(lo, d.total)}  ·  highlights ${pct(hi, d.total)}`;
+    }
+  }
+  p.svg.innerHTML = s;
+}
+
+// ---------------- Waveform ----------------
+function drawWave({ p, W, H, dpr, cw, ch, g, o, d }) {
+  const mL = 34, mR = 8, mT = 8, mB = 8, parade = o.mode === 'parade';
+  let s = '';
+  for (const v of [0, 32, 64, 96, 128, 160, 192, 224, 255]) {
+    const y = mT + (1 - v / 255) * (H - mT - mB);
+    s += `<line x1="${mL}" y1="${y}" x2="${W - mR}" y2="${y}" stroke="${GOLD}" stroke-opacity=".6"/>` +
+         `<text x="${mL - 5}" y="${y + 3.5}" font-size="10" fill="${GOLD_T}" text-anchor="end">${v}</text>`;
+  }
+  if (parade) for (const k of [1, 2]) {
+    const x = mL + (W - mL - mR) * k / 3;
+    s += `<line x1="${x}" y1="${mT}" x2="${x}" y2="${H - mB}" stroke="${GOLD}" stroke-opacity=".6"/>`;
+  }
+  p.svg.innerHTML = s;
+  if (!d) return;
+
+  const x0 = Math.round(mL * dpr), x1 = cw - Math.round(mR * dpr), y0 = Math.round(mT * dpr), y1 = ch - Math.round(mB * dpr);
+  const pw = x1 - x0, ph = y1 - y0;
+  if (pw < 6 || ph < 6) return;
+  const chans = o.mode === 'luma' ? [3] : [0, 1, 2], segW = parade ? Math.floor(pw / 3) : pw;
+  const acc = chans.map(() => new Uint16Array(pw * ph));
+  // each source column / level covers a band of canvas pixels so nothing is striped
+  const colA = new Int32Array(d.w), colB = new Int32Array(d.w);
+  for (let x = 0; x < d.w; x++) { colA[x] = Math.floor(x * segW / d.w); colB[x] = Math.max(colA[x] + 1, Math.floor((x + 1) * segW / d.w)); }
+  const rowA = new Int32Array(256), rowB = new Int32Array(256);
+  for (let v = 0; v < 256; v++) { rowA[v] = Math.floor((255 - v) / 256 * ph); rowB[v] = Math.max(rowA[v] + 1, Math.floor((256 - v) / 256 * ph)); }
+  const px = d.pixels;
+  for (let y = 0; y < d.h; y++) for (let x = 0; x < d.w; x++) {
+    const i = (y * d.w + x) * 4;
+    for (let k = 0; k < chans.length; k++) {
+      const c = chans[k], v = c === 3 ? (px[i] * 54 + px[i + 1] * 183 + px[i + 2] * 19) >> 8 : px[i + c];
+      const base = parade ? k * segW : 0, a = acc[k], xa = base + colA[x], xb = Math.min(pw, base + colB[x]);
+      for (let yy = rowA[v]; yy < rowB[v]; yy++) { const row = yy * pw; for (let xx = xa; xx < xb; xx++) a[row + xx]++; }
+    }
+  }
+  const img = g.createImageData(cw, ch), out = img.data, gain = 80 / d.h * Math.min(1, pw / d.w); // fewer canvas columns than source columns: keep the trace from saturating
+  for (let j = 0, n = pw * ph; j < n; j++) {
+    const o4 = ((y0 + ((j / pw) | 0)) * cw + x0 + (j % pw)) * 4;
+    let lit = false;
+    for (let k = 0; k < chans.length; k++) {
+      const n2 = acc[k][j];
+      if (!n2) continue;
+      const v = Math.round(Math.pow(Math.min(1, n2 * gain), 0.7) * 255);
+      if (chans[k] === 3) out[o4] = out[o4 + 1] = out[o4 + 2] = v; else out[o4 + chans[k]] = v;
+      lit = true;
+    }
+    if (lit) out[o4 + 3] = 255;
+  }
+  g.putImageData(img, 0, 0);
+}
+
+// ---------------- Vectorscope ----------------
+const cbcr = (r, gg, b) => { const y = .2126 * r + .7152 * gg + .0722 * b; return [(b - y) / 1.8556, (r - y) / 1.5748]; }; // Rec.709
+const TARGETS = [['R', 1, 0, 0], ['M', 1, 0, 1], ['B', 0, 0, 1], ['C', 0, 1, 1], ['G', 0, 1, 0], ['Y', 1, 1, 0]];
+
+function drawVec({ p, W, H, dpr, cw, ch, g, d }) {
+  const cx = W / 2, cy = H / 2, Rr = Math.max(10, Math.min(W, H) / 2 - 16), k = Rr / 0.6; // 100% saturated secondaries sit at 0.6
+  let s = `<circle cx="${cx}" cy="${cy}" r="${Rr}" fill="none" stroke="${GOLD}"/>` +
+          `<line x1="${cx - Rr}" y1="${cy}" x2="${cx + Rr}" y2="${cy}" stroke="${GOLD}" stroke-opacity=".7"/>` +
+          `<line x1="${cx}" y1="${cy - Rr}" x2="${cx}" y2="${cy + Rr}" stroke="${GOLD}" stroke-opacity=".7"/>`;
+  for (let a = 0; a < 360; a += 5) {
+    const len = a % 30 === 0 ? 10 : 5, rad = a * Math.PI / 180, c = Math.cos(rad), sn = Math.sin(rad);
+    s += `<line x1="${cx + (Rr - len) * c}" y1="${cy - (Rr - len) * sn}" x2="${cx + Rr * c}" y2="${cy - Rr * sn}" stroke="${GOLD}" stroke-opacity=".8"/>`;
+  }
+  const skin = 123 * Math.PI / 180; // flesh-tone line
+  s += `<line x1="${cx}" y1="${cy}" x2="${cx + Rr * Math.cos(skin)}" y2="${cy - Rr * Math.sin(skin)}" stroke="#d9904a" stroke-opacity=".8" stroke-dasharray="4 3"/>`;
+  for (const [n, r, gg, b] of TARGETS) { // 75% color bar targets
+    const [cb, cr] = cbcr(r * .75, gg * .75, b * .75), x = cx + cb * k, y = cy - cr * k, h = 9, l = 5;
+    s += `<path d="M${x - h} ${y - h + l}V${y - h}H${x - h + l} M${x + h - l} ${y - h}H${x + h}V${y - h + l} M${x + h} ${y + h - l}V${y + h}H${x + h - l} M${x - h + l} ${y + h}H${x - h}V${y + h - l}" fill="none" stroke="${GOLD_T}" stroke-opacity=".85"/>` +
+         `<text x="${x + h + 3}" y="${y + h}" font-size="10" fill="${GOLD_T}">${n}</text>`;
+  }
+  p.svg.innerHTML = s;
+  if (!d) return;
+
+  const img = g.createImageData(cw, ch), out = img.data, cnt = new Uint8Array(cw * ch), px = d.pixels, st = Math.max(2, Math.round(2 * dpr));
+  const ox = cx * dpr, oy = cy * dpr, kk = k * dpr;
+  for (let i = 0; i < px.length; i += 4) {
+    const r = px[i], gg = px[i + 1], b = px[i + 2], [cb, cr] = cbcr(r / 255, gg / 255, b / 255);
+    const x = Math.round(ox + cb * kk), y = Math.round(oy - cr * kk), m = Math.max(r, gg, b, 1), f = 255 / m;
+    if (x < 0 || y < 0 || x > cw - st || y > ch - st) continue;
+    for (let dy = 0; dy < st; dy++) for (let dx = 0; dx < st; dx++) { // plot each color at full brightness; density sets the alpha
+      const c = (y + dy) * cw + x + dx, o4 = c * 4;
+      out[o4] = r * f; out[o4 + 1] = gg * f; out[o4 + 2] = b * f;
+      if (cnt[c] < 255) cnt[c]++;
+    }
+  }
+  for (let c = 0; c < cnt.length; c++) if (cnt[c]) out[c * 4 + 3] = Math.min(255, 110 + cnt[c] * 45);
+  g.putImageData(img, 0, 0);
+}
+
+// ---------------- CIE 1931 chromaticity ----------------
+const LIN = Float32Array.from({ length: 256 }, (_, i) => { const v = i / 255; return v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; });
+const WHITE = { prophoto: [.3457, .3585, 'D50'] }, D65 = [.3127, .329, 'D65'];
+function planckian() { // Kim et al. approximation of the blackbody locus, 1667 K to 25000 K
+  const pts = [];
+  for (let i = 0; i <= 60; i++) {
+    const T = 1667 * Math.pow(25000 / 1667, i / 60), t1 = 1e3 / T, t2 = 1e6 / (T * T), t3 = 1e9 / (T * T * T);
+    const x = T < 4000 ? -.2661239 * t3 - .2343589 * t2 + .8776956 * t1 + .17991 : -3.0258469 * t3 + 2.1070379 * t2 + .2226347 * t1 + .24039;
+    const y = T < 2222 ? -1.1063814 * x ** 3 - 1.3481102 * x ** 2 + 2.18555832 * x - .20219683
+            : T < 4000 ? -.9549476 * x ** 3 - 1.37418593 * x ** 2 + 2.09137015 * x - .16748867
+            : 3.081758 * x ** 3 - 5.8733867 * x ** 2 + 3.75112997 * x - .37001483;
+    pts.push([x, y]);
+  }
+  return pts;
+}
+const PLANCK = planckian();
+
+function drawCie({ p, W, H, dpr, cw, ch, g, o, d }) {
+  const key = o.space === 'follow' ? (d?.space || 'srgb') : o.space, M = CIE_SPACES[key] || CIE_SPACES.srgb;
+  const aw = W - 44, ah = H - 30, s = Math.max(20, Math.min(aw / .8, ah / .9)), pw = .8 * s, ph = .9 * s;
+  const ox = 30 + (aw - pw) / 2, oy = 6 + ph + (ah - ph) / 2; // origin (0,0), bottom left of the plot
+  const X = x => ox + x * s, Y = y => oy - y * s, poly = pts => pts.map(([x, y]) => `${X(x).toFixed(1)},${Y(y).toFixed(1)}`).join(' ');
+
+  let svg = '';
+  for (let t = 0; t <= 8; t++) svg += `<line x1="${X(t / 10)}" y1="${Y(0)}" x2="${X(t / 10)}" y2="${Y(.9)}" stroke="${GOLD}" stroke-opacity=".5"/>`;
+  for (let t = 0; t <= 9; t++) svg += `<line x1="${X(0)}" y1="${Y(t / 10)}" x2="${X(.8)}" y2="${Y(t / 10)}" stroke="${GOLD}" stroke-opacity=".5"/>`;
+  for (const t of [0, .2, .4, .6, .8]) svg += `<text x="${X(t)}" y="${Y(0) + 13}" font-size="10" fill="${GOLD_T}" text-anchor="middle">${t}</text>`;
+  for (const t of [.2, .4, .6, .8]) svg += `<text x="${X(0) - 5}" y="${Y(t) + 3.5}" font-size="10" fill="${GOLD_T}" text-anchor="end">${t}</text>`;
+  svg += `<text x="${X(.8) + 16}" y="${Y(0) + 13}" font-size="10" fill="${GOLD_T}">X</text><text x="${X(0) - 18}" y="${Y(.9) + 4}" font-size="10" fill="${GOLD_T}">Y</text>`;
+  svg += `<polygon points="${poly(LOCUS)}" fill="none" stroke="#ffffffcc"/><polyline points="${poly(PLANCK)}" fill="none" stroke="#ffffff88"/>`;
+  Object.entries(GAMUTS).forEach(([name, { p: pr, c }], i) => {
+    const active = name === M.name;
+    svg += `<polygon points="${poly(pr)}" fill="none" stroke="${c}" stroke-width="${active ? 2 : 1}" stroke-opacity="${active ? 1 : .6}"/>` +
+           `<text x="${W - 8}" y="${H - 8 - (3 - i) * 11}" font-size="9" fill="${c}" text-anchor="end">${name}</text>`;
+  });
+  const [wx, wy, wn] = WHITE[key] || D65;
+  svg += `<circle cx="${X(wx)}" cy="${Y(wy)}" r="4" fill="none" stroke="#fff"/>`;
+  const pr = GAMUTS[M.name].p, f = v => v.toFixed(4);
+  [`${M.name} (${wn})`, `R: ${f(pr[0][0])}, ${f(pr[0][1])}`, `G: ${f(pr[1][0])}, ${f(pr[1][1])}`, `B: ${f(pr[2][0])}, ${f(pr[2][1])}`, `W: ${f(wx)}, ${f(wy)}`]
+    .forEach((t, i) => svg += `<text x="${W - 8}" y="${16 + i * 12}" font-size="10" fill="#d0d0d0" text-anchor="end">${t}</text>`);
+  p.svg.innerHTML = svg;
+  if (!d) return;
+
+  const img = g.createImageData(cw, ch), out = img.data, px = d.pixels, [m0, m1, m2, m3, m4, m5, m6, m7, m8] = M.m, sz = Math.max(2, Math.round(1.5 * dpr));
+  for (let i = 0; i < px.length; i += 4) { // RGB -> XYZ -> xy
+    const r = LIN[px[i]], gg = LIN[px[i + 1]], b = LIN[px[i + 2]];
+    const Xc = m0 * r + m1 * gg + m2 * b, Yc = m3 * r + m4 * gg + m5 * b, Zc = m6 * r + m7 * gg + m8 * b, sum = Xc + Yc + Zc;
+    if (sum < 1e-4) continue;
+    const x = Math.round(X(Xc / sum) * dpr), y = Math.round(Y(Yc / sum) * dpr);
+    if (x < 0 || y < 0 || x > cw - sz || y > ch - sz) continue;
+    const f2 = Math.max(1, 110 / Math.max(px[i], px[i + 1], px[i + 2], 1)); // keep dark pixels visible on black
+    for (let dy = 0; dy < sz; dy++) for (let dx = 0; dx < sz; dx++) {
+      const o4 = ((y + dy) * cw + x + dx) * 4;
+      out[o4] = Math.min(255, px[i] * f2); out[o4 + 1] = Math.min(255, px[i + 1] * f2); out[o4 + 2] = Math.min(255, px[i + 2] * f2); out[o4 + 3] = 200;
+    }
+  }
+  g.putImageData(img, 0, 0);
+}
+
+// ---- layout buttons ----
+document.querySelectorAll('.lay').forEach(b => b.onclick = () => { P.layout = b.dataset.l; save(); build(); });
+build();
+</script>
+</body>
+</html>

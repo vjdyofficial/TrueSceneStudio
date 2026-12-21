@@ -210,6 +210,9 @@ viewport.addEventListener('pointerdown', e => {
   dragging = true;
   panMoved = false;
 
+  // Match navigator dragging: disable transform animation only while panning.
+  viewport.style.setProperty('--view-transition', 'none');
+
   startX = e.clientX;
   startY = e.clientY;
 
@@ -239,6 +242,7 @@ function endPan() {
   if (!dragging) return;
 
   dragging = false;
+  viewport.style.removeProperty('--view-transition');
 
   // Prevent a drag from accidentally activating a selection tool.
   if (panMoved) {

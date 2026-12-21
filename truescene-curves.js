@@ -1,11 +1,43 @@
-// TrueScene Studio — Curves editor (Global, Luminance, Red, Green, Blue)
+// TrueScene Studio — Curves editor (RGB, CMYK, Lab)
 // Points are [x, y] in 0..1 (x = input, y = output). The first and last points stay on the left and right edges.
 // The spline here must match curve() in truescene-worker.js so the drawn line is the line that gets rendered.
 
-const CHANNELS = [['master', 'Global', '#e6e4df'], ['lum', 'Luminance', '#f4d35e'], ['r', 'Red', '#e04848'], ['g', 'Green', '#3fc85a'], ['b', 'Blue', '#4a78f0']];
-const DEFAULT = () => ({ master: [[0, 0], [1, 1]], lum: [[0, 0], [1, 1]], r: [[0, 0], [1, 1]], g: [[0, 0], [1, 1]], b: [[0, 0], [1, 1]] });
+const CHANNELS = {
+  rgb: [['master', 'Global', '#e6e4df'], ['lum', 'Luminance', '#f4d35e'], ['r', 'Red', '#e04848'], ['g', 'Green', '#3fc85a'], ['b', 'Blue', '#4a78f0']],
+  cmyk: [['c', 'Cyan', '#46c9d8'], ['m', 'Magenta', '#d853b6'], ['y', 'Yellow', '#ead34f'], ['k', 'Black', '#e6e4df']],
+  lab: [['l', 'Lightness', '#e6e4df'], ['a', 'a*', '#d853b6'], ['b', 'b*', '#ead34f']],
+};
+const identity = () => [[0, 0], [1, 1]];
+const DEFAULT = () => ({
+  mode: 'rgb',
+  rgb: { master: identity(), lum: identity(), r: identity(), g: identity(), b: identity() },
+  cmyk: { c: identity(), m: identity(), y: identity(), k: identity() },
+  lab: { l: identity(), a: identity(), b: identity() },
+});
 const MAX_POINTS = 12, MIN_GAP = 0.01, STEP = 1 / 255;
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+const normalize = value => {
+  const defaults = DEFAULT();
+  const source = value && typeof value === 'object' ? value : {};
+  const legacyRgb = source.rgb || source;
+  const out = { mode: ['rgb', 'cmyk', 'lab'].includes(source.mode) ? source.mode : 'rgb' };
+  for (const space of Object.keys(CHANNELS)) {
+    const values = space === 'rgb' ? legacyRgb : source[space];
+    out[space] = {};
+    for (const [key] of CHANNELS[space]) {
+      const points = values?.[key];
+      out[space][key] = Array.isArray(points) && points.length >= 2
+        ? points.map(point => Array.isArray(point) && point.length >= 2
+          ? [clamp(Number(point[0]) || 0, 0, 1), clamp(Number(point[1]) || 0, 0, 1)]
+          : null).filter(Boolean).sort((a, b) => a[0] - b[0])
+        : defaults[space][key];
+      if (out[space][key].length < 2) out[space][key] = defaults[space][key];
+      out[space][key][0][0] = 0;
+      out[space][key][out[space][key].length - 1][0] = 1;
+    }
+  }
+  return out;
+};
 
 // Monotone cubic spline, same math as the worker: returns n samples across x = 0..1
 export function sampleCurve(pts, n = 256) {
@@ -30,12 +62,15 @@ export function sampleCurve(pts, n = 256) {
 // Mouse: click empty space to add a point, drag to move, right-click a point to remove it.
 // Keyboard (when the graph is focused): arrows nudge (Shift = 10x), Delete removes, Escape deselects.
 export function curveEditor(el, send) {
-  let curves = DEFAULT(), ch = 'master', sel = -1, dragging = false, histogram = null;
-  const color = () => CHANNELS.find(c => c[0] === ch)[2];
-  const list = () => curves[ch];
+  let curves = DEFAULT(), space = 'rgb', ch = 'master', sel = -1, dragging = false, histogram = null;
+  const channels = () => CHANNELS[space];
+  const color = () => channels().find(c => c[0] === ch)[2];
+  const list = () => curves[space][ch];
 
   el.innerHTML = `
-    <div class="tabs">${CHANNELS.map(([k, n]) => `<button data-ch="${k}">${n}</button>`).join('')}</div>
+    <div class="tabs curve-spaces">${[['rgb', 'RGB'], ['cmyk', 'CMYK'], ['lab', 'LAB']].map(([k, n]) => `<button data-space="${k}">${n}</button>`).join('')}</div>
+    <div class="tabs curve-channels"></div>
+    <p class="curve-mode-note" style="color:var(--muted);font-size:11px;margin:4px 0">Only the selected color-space curves are applied.</p>
     <svg class="curve" viewBox="0 0 256 256" tabindex="0" aria-label="Curve graph with histogram"
       style="width:100%;aspect-ratio:1;display:block;background:#111;border-radius:6px;touch-action:none;cursor:crosshair;color:var(--muted)"></svg>
     <div class="row"><span>Input</span><input class="num in" type="number" min="0" max="255" step="1" disabled></div>
@@ -44,15 +79,34 @@ export function curveEditor(el, send) {
     <p class="hint" style="color:var(--muted);font-size:11px;margin:4px 0">Click to add · drag to move · right-click or Delete to remove · arrows nudge</p>`;
 
   const svg = el.querySelector('svg'), inBox = el.querySelector('.in'), outBox = el.querySelector('.out'), rm = el.querySelector('.rm');
+  const channelTabs = el.querySelector('.curve-channels');
   const X = x => x * 256, Y = y => 256 - y * 256;
+
+  function drawTabs() {
+    channelTabs.innerHTML = channels().map(([key, name]) => `<button data-ch="${key}">${name}</button>`).join('');
+    channelTabs.querySelectorAll('button').forEach(button => {
+      button.classList.toggle('on', button.dataset.ch === ch);
+      button.onclick = () => { ch = button.dataset.ch; sel = -1; draw(); };
+    });
+    el.querySelectorAll('.curve-spaces button').forEach(button => {
+      button.classList.toggle('on', button.dataset.space === space);
+      button.onclick = () => {
+        space = button.dataset.space;
+        ch = CHANNELS[space][0][0];
+        curves.mode = space;
+        sel = -1;
+        commit();
+      };
+    });
+  }
 
   function draw() {
     const pts = list(), c = color(); let s = '';
     for (let i = 1; i < 4; i++) s += `<line x1="${i * 64}" y1="0" x2="${i * 64}" y2="256" stroke="rgba(255,255,255,.12)"/>`
       + `<line x1="0" y1="${i * 64}" x2="256" y2="${i * 64}" stroke="rgba(255,255,255,.12)"/>`;
-    const channels = ch === 'master' ? [0, 1, 2] : [ch === 'lum' ? 3 : ({ r: 0, g: 1, b: 2 })[ch]];
+    const histogramChannels = space !== 'rgb' ? [] : ch === 'master' ? [0, 1, 2] : [ch === 'lum' ? 3 : ({ r: 0, g: 1, b: 2 })[ch]];
     const histogramColors = ['#e04848', '#3fc85a', '#4a78f0', '#bbbbbb'];
-    for (const index of channels) {
+    for (const index of histogramChannels) {
       const bins = histogram?.channels?.[index];
       if (!bins) continue;
       const max = histogram.max || 1;
@@ -65,7 +119,7 @@ export function curveEditor(el, send) {
     pts.forEach(([x, y], i) => {
       s += `<circle data-i="${i}" cx="${X(x)}" cy="${Y(y)}" r="${i === sel ? 6 : 4.5}" fill="${i === sel ? c : '#111'}" stroke="${c}" stroke-width="2" style="cursor:grab"/>`; });
     svg.innerHTML = s;
-    el.querySelectorAll('.tabs button').forEach(b => b.classList.toggle('on', b.dataset.ch === ch));
+    drawTabs();
     const has = sel >= 0;
     inBox.disabled = outBox.disabled = !has;
     inBox.value = has ? Math.round(pts[sel][0] * 255) : '';
@@ -73,7 +127,7 @@ export function curveEditor(el, send) {
     rm.disabled = !has || sel === 0 || sel === pts.length - 1;  // edge points can't be removed
   }
 
-  function commit() { draw(); send({ curves: structuredClone(curves) }); }
+  function commit() { curves.mode = space; draw(); send({ curves: structuredClone(curves) }); }
 
   function move(i, p) {
     const pts = list(), last = pts.length - 1;
@@ -125,14 +179,13 @@ export function curveEditor(el, send) {
   outBox.addEventListener('change', () => { if (sel >= 0) { move(sel, { x: list()[sel][0], y: +outBox.value / 255 }); commit(); } });
   [inBox, outBox].forEach(b => b.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === 'Escape') b.blur(); }));
 
-  el.querySelectorAll('.tabs button').forEach(b => b.onclick = () => { ch = b.dataset.ch; sel = -1; draw(); });
   rm.onclick = () => remove(sel);
-  el.querySelector('.reset').onclick = () => { curves[ch] = DEFAULT()[ch]; sel = -1; commit(); };
+  el.querySelector('.reset').onclick = () => { curves[space][ch] = DEFAULT()[space][ch]; sel = -1; commit(); };
 
   draw();
   // Called by the page when a photo's saved edits are restored (or reset to defaults for a new photo)
   return {
-    load(p) { curves = { ...DEFAULT(), ...(p.curves || {}) }; sel = -1; draw(); },
+    load(p) { curves = normalize(p.curves); space = curves.mode; ch = CHANNELS[space][0][0]; sel = -1; draw(); },
     setHistogram(value) { histogram = value; draw(); }
   };
 }

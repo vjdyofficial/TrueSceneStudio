@@ -803,11 +803,19 @@ export function start({
       const angle = (state.lensAngle ?? 0) * Math.PI / 180;
       const dx = (p.x - cx) * p.r.width, dy = (p.y - cy) * p.r.height;
       const linear = (state.lensMode ?? 1) < 0.5;
-      const size = Math.max(0.02, Math.min(0.5, linear
-        ? (dx * Math.sin(angle) + dy * Math.cos(angle)) / p.r.height
-        : Math.hypot(dx, dy) / p.r.height));
-      if (editDrag.type === 'lens-size') send({ lensSize: size });
-      else send({ lensRatio: Math.max(0.3, Math.min(3, Math.hypot((p.x - cx) * p.r.width, (p.y - cy) * p.r.height) / (p.r.height * size))) });
+      const localX = dx * Math.cos(angle) + dy * Math.sin(angle);
+      const localY = -dx * Math.sin(angle) + dy * Math.cos(angle);
+      if (linear) {
+        const size = Math.max(0.02, Math.min(0.5, (dx * Math.sin(angle) + dy * Math.cos(angle)) / p.r.height));
+        send({ lensSize: size });
+      } else if (editDrag.type === 'lens-size') {
+        const size = Math.max(0.02, Math.min(0.5, Math.abs(localY) / p.r.height));
+        send({ lensSize: size });
+      } else {
+        const size = Math.max(0.02, state.lensSize ?? 0.15);
+        const ratio = Math.max(0.3, Math.min(3, Math.abs(localX) / (p.r.height * size)));
+        send({ lensRatio: ratio });
+      }
     }
   }, true);
   for (const type of ['pointerup', 'pointercancel'])

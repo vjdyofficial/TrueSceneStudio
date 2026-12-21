@@ -1,7 +1,7 @@
 // TrueScene Studio — render worker (WebGL2 on OffscreenCanvas)
 // Messages in:  {type:'init',canvas} {type:'image',bitmap} {type:'params',params}
 //               {type:'softProof',enabled,profile}
-//               {type:'exportCube',size} {type:'exportImage',mime}
+//               {type:'lmcEffects',effects} {type:'exportCube',size} {type:'exportImage',mime}
 // Messages out: {type:'cube',text} {type:'image',blob} {type:'error',message}
 let gl,
   cv,
@@ -41,6 +41,8 @@ const D = {
   brightness: 0,
   temp: 0,
   tint: 0,
+  wbMode: "as-shot",
+  wbGain: [1, 1, 1],
   vibrance: 0,
   saturation: 0,
   sharpen: 0,
@@ -85,14 +87,21 @@ const D = {
   relightY2: 0.5,
   relightX3: 0.72,
   relightY3: 0.5,
-  ...Object.fromEntries(Array.from({ length: 4 }, (_, index) => {
-    const n = index + 1;
-    const warmth = [0.5, 0, 1, 0.5][index];
-    return [
-      [`relight${n}Strength`, 0], [`relight${n}Radius`, 0.4], [`relight${n}Softness`, 0.5],
-      [`relight${n}Warm`, warmth], [`relight${n}Hue`, 0], [`relight${n}Sat`, 1], [`relight${n}Opacity`, 1],
-    ];
-  }).flat()),
+  ...Object.fromEntries(
+    Array.from({ length: 4 }, (_, index) => {
+      const n = index + 1;
+      const warmth = [0.5, 0, 1, 0.5][index];
+      return [
+        [`relight${n}Strength`, 0],
+        [`relight${n}Radius`, 0.4],
+        [`relight${n}Softness`, 0.5],
+        [`relight${n}Warm`, warmth],
+        [`relight${n}Hue`, 0],
+        [`relight${n}Sat`, 1],
+        [`relight${n}Opacity`, 1],
+      ];
+    }).flat(),
+  ),
   maskExp: 0,
   maskCon: 0,
   maskSat: 0,
@@ -113,14 +122,26 @@ const D = {
   backgroundSat: 0,
   backgroundTemp: 0,
   gradMaskOn: false,
-  ...Object.fromEntries(Array.from({ length: 4 }, (_, index) => {
-    const n = index + 1, p = `grad${n}`;
-    return [
-      [`${p}On`, n === 1], [`${p}Invert`, false], [`${p}Show`, false], [`${p}Shape`, 0],
-      [`${p}X1`, 0.2], [`${p}Y1`, 0.5], [`${p}X2`, 0.8], [`${p}Y2`, 0.5],
-      [`${p}Exp`, 0], [`${p}Con`, 0], [`${p}Sat`, 0], [`${p}Temp`, 0],
-    ].map(([key, value]) => [key, value]);
-  }).flat()),
+  ...Object.fromEntries(
+    Array.from({ length: 4 }, (_, index) => {
+      const n = index + 1,
+        p = `grad${n}`;
+      return [
+        [`${p}On`, n === 1],
+        [`${p}Invert`, false],
+        [`${p}Show`, false],
+        [`${p}Shape`, 0],
+        [`${p}X1`, 0.2],
+        [`${p}Y1`, 0.5],
+        [`${p}X2`, 0.8],
+        [`${p}Y2`, 0.5],
+        [`${p}Exp`, 0],
+        [`${p}Con`, 0],
+        [`${p}Sat`, 0],
+        [`${p}Temp`, 0],
+      ].map(([key, value]) => [key, value]);
+    }).flat(),
+  ),
   duo: 0,
   duoBal: 0,
   duoCon: 0,
@@ -134,6 +155,7 @@ const D = {
   grainSize: 0,
   vigSize: 0.25,
   vigFeather: 0.75,
+  vigRound: 0,
   bloomSize: 0.5,
   bloomRange: 0.7,
   bloomSoft: 0.3,
@@ -185,29 +207,35 @@ const D = {
   rotate: 0,
   scale: 1,
   curves: {
-    master: [
-      [0, 0],
-      [1, 1],
-    ],
-    lum: [
-      [0, 0],
-      [1, 1],
-    ],
-    r: [
-      [0, 0],
-      [1, 1],
-    ],
-    g: [
-      [0, 0],
-      [1, 1],
-    ],
-    b: [
-      [0, 0],
-      [1, 1],
-    ],
+    mode: "rgb",
+    rgb: {
+      master: [[0, 0], [1, 1]],
+      lum: [[0, 0], [1, 1]],
+      r: [[0, 0], [1, 1]],
+      g: [[0, 0], [1, 1]],
+      b: [[0, 0], [1, 1]],
+    },
+    cmyk: {
+      c: [[0, 0], [1, 1]],
+      m: [[0, 0], [1, 1]],
+      y: [[0, 0], [1, 1]],
+      k: [[0, 0], [1, 1]],
+    },
+    lab: {
+      l: [[0, 0], [1, 1]],
+      a: [[0, 0], [1, 1]],
+      b: [[0, 0], [1, 1]],
+    },
   },
 };
 const P = structuredClone(D);
+
+// LMC's supported color controls are rendered in a separate post-process pass.
+let LMC = {
+  enabled: false,
+  strength: 1,
+  params: {},
+};
 
 // ---- Soft-proof color math (approximate, matrix based) ----
 // The working image is assumed to be sRGB.  Output profiles are converted
@@ -229,9 +257,7 @@ const mulM3 = (A, B) => {
   for (let r = 0; r < 3; r++)
     for (let c = 0; c < 3; c++)
       C[r * 3 + c] =
-        A[r * 3] * B[c] +
-        A[r * 3 + 1] * B[3 + c] +
-        A[r * 3 + 2] * B[6 + c];
+        A[r * 3] * B[c] + A[r * 3 + 1] * B[3 + c] + A[r * 3 + 2] * B[6 + c];
   return C;
 };
 const mulMV3 = (A, v) => [
@@ -259,32 +285,28 @@ function rgbToXYZ(primaries, white) {
   const [[xr, yr], [xg, yg], [xb, yb]] = primaries;
   const X = [xr / yr, xg / yg, xb / yb],
     Y = [1, 1, 1],
-    Z = [
-      (1 - xr - yr) / yr,
-      (1 - xg - yg) / yg,
-      (1 - xb - yb) / yb,
-    ];
+    Z = [(1 - xr - yr) / yr, (1 - xg - yg) / yg, (1 - xb - yb) / yb];
   const M = [X[0], X[1], X[2], Y[0], Y[1], Y[2], Z[0], Z[1], Z[2]];
   const S = mulMV3(invM3(M), white);
   return [
-    X[0] * S[0], X[1] * S[1], X[2] * S[2],
-    Y[0] * S[0], Y[1] * S[1], Y[2] * S[2],
-    Z[0] * S[0], Z[1] * S[1], Z[2] * S[2],
+    X[0] * S[0],
+    X[1] * S[1],
+    X[2] * S[2],
+    Y[0] * S[0],
+    Y[1] * S[1],
+    Y[2] * S[2],
+    Z[0] * S[0],
+    Z[1] * S[1],
+    Z[2] * S[2],
   ];
 }
 const BRADFORD = [
-  0.8951, 0.2664, -0.1614,
-  -0.7502, 1.7135, 0.0367,
-  0.0389, -0.0685, 1.0296,
+  0.8951, 0.2664, -0.1614, -0.7502, 1.7135, 0.0367, 0.0389, -0.0685, 1.0296,
 ];
 function adaptWhite(from, to) {
   const cs = mulMV3(BRADFORD, from),
     cd = mulMV3(BRADFORD, to);
-  const D = [
-    cd[0] / cs[0], 0, 0,
-    0, cd[1] / cs[1], 0,
-    0, 0, cd[2] / cs[2],
-  ];
+  const D = [cd[0] / cs[0], 0, 0, 0, cd[1] / cs[1], 0, 0, 0, cd[2] / cs[2]];
   return mulM3(invM3(BRADFORD), mulM3(D, BRADFORD));
 }
 const SRC_TO_XYZ = rgbToXYZ(SRGB_PRIMARIES, D65),
@@ -297,24 +319,40 @@ function outputProfile(primaries, white, tf, gamma = 1) {
 const PROOF_PROFILES = {
   srgb: outputProfile(SRGB_PRIMARIES, D65, 0),
   adobe: outputProfile(
-    [[0.64, 0.33], [0.21, 0.71], [0.15, 0.06]],
+    [
+      [0.64, 0.33],
+      [0.21, 0.71],
+      [0.15, 0.06],
+    ],
     D65,
     2,
     563 / 256, // Adobe RGB (1998) gamma 2.19921875
   ),
   p3: outputProfile(
-    [[0.68, 0.32], [0.265, 0.69], [0.15, 0.06]],
+    [
+      [0.68, 0.32],
+      [0.265, 0.69],
+      [0.15, 0.06],
+    ],
     D65,
     0, // Display P3 uses the sRGB transfer function
   ),
   rec2020: outputProfile(
-    [[0.708, 0.292], [0.17, 0.797], [0.131, 0.046]],
+    [
+      [0.708, 0.292],
+      [0.17, 0.797],
+      [0.131, 0.046],
+    ],
     D65,
     1, // 10-bit BT.2020 OETF (same curve family as Rec.709)
   ),
   rec709: outputProfile(SRGB_PRIMARIES, D65, 1),
   prophoto: outputProfile(
-    [[0.734699, 0.265301], [0.159597, 0.840403], [0.036598, 0.000105]],
+    [
+      [0.734699, 0.265301],
+      [0.159597, 0.840403],
+      [0.036598, 0.000105],
+    ],
     D50,
     3,
     1.8,
@@ -339,11 +377,18 @@ const HEAD = `#version 300 es
 precision highp float;in vec2 v;out vec4 o;
 float luma(vec3 c){return dot(c,vec3(.2126,.7152,.0722));}
 `;
-const BEFORE = `uniform sampler2D uSrc;uniform vec4 uCrop;
-void main(){o=texture(uSrc,uCrop.xy+v*(1.-uCrop.zw));}`;
+const BEFORE = `uniform sampler2D uSrc;uniform vec4 uCrop;uniform mat3 uH;
+void main(){
+ vec3 q=uH*vec3(v*2.-1.,1.);vec2 uv=q.xy/q.z*.5+.5;
+ if(any(lessThan(uv,vec2(0)))||any(greaterThan(uv,vec2(1)))){o=vec4(0,0,0,1);return;}
+ o=texture(uSrc,uCrop.xy+uv*(1.-uCrop.zw));
+}`;
+const COPY = `uniform sampler2D uSrc;void main(){o=texture(uSrc,v);}`;
 // Color pass: everything that goes into a .cube export
 const COLOR = `uniform sampler2D uImg,uCurve;uniform vec4 uCrop;
-uniform float uExp,uCon,uHi,uSh,uWh,uBl,uBri,uTemp,uTint,uVib,uSat,uBlend,uBal;
+uniform float uExp,uCon,uHi,uSh,uWh,uBl,uBri,uTemp,uTint,uVib,uSat,uBlend,uBal,uRawExp,uRawHi,uRawSh,uRawOn;
+uniform float uCurveMode;
+uniform vec3 uWb;
 uniform highp sampler3D uLut;uniform float uLutN,uLutAmt;
 uniform vec3 uHsl[8],uGS,uGM,uGH,uGG,uPkA[8];uniform vec4 uGL,uPk[8];
 vec3 rgb2hsv(vec3 c){vec4 K=vec4(0.,-1./3.,2./3.,-1.);vec4 p=mix(vec4(c.bg,K.wz),vec4(c.gb,K.xy),step(c.b,c.g));
@@ -351,9 +396,47 @@ vec4 q=mix(vec4(p.xyw,c.r),vec4(c.r,p.yzx),step(p.x,c.r));float d=q.x-min(q.w,q.
 return vec3(abs(q.z+(q.w-q.y)/(6.*d+1e-10)),d/(q.x+1e-10),q.x);}
 vec3 hsv2rgb(vec3 c){vec3 p=abs(fract(c.xxx+vec3(1.,2./3.,1./3.))*6.-3.);return c.z*mix(vec3(1.),clamp(p-1.,0.,1.),c.y);}
 vec4 C(float x,float row){return texture(uCurve,vec2(x*.99609+.00195,row));}
+vec3 linearRgb(vec3 c){return mix(c/12.92,pow(max((c+.055)/1.055,vec3(0.)),vec3(2.4)),step(vec3(.04045),c));}
+vec3 encodedRgb(vec3 c){return mix(12.92*c,1.055*pow(max(c,vec3(0.)),vec3(1./2.4))-.055,step(vec3(.0031308),c));}
+float labF(float x){return x>.00885645168?pow(x,1./3.):7.787037*x+16./116.;}
+float labInv(float x){float c=x*x*x;return c>.00885645168?c:(x-16./116.)/7.787037;}
+vec3 rgbToLab(vec3 rgb){
+ vec3 c=linearRgb(clamp(rgb,0.,1.));
+ vec3 xyz=vec3(dot(c,vec3(.4124564,.3575761,.1804375)),dot(c,vec3(.2126729,.7151522,.072175)),dot(c,vec3(.0193339,.119192,.9503041)));
+ vec3 f=vec3(labF(xyz.x/.95047),labF(xyz.y),labF(xyz.z/1.08883));
+ return vec3((116.*f.y-16.)/100.,.5+(500.*(f.x-f.y))/256.,.5+(200.*(f.y-f.z))/256.);
+}
+vec3 labToRgb(vec3 lab){
+ float L=lab.x*100.,a=(lab.y-.5)*256.,b=(lab.z-.5)*256.;
+ float fy=(L+16.)/116.,fx=fy+a/500.,fz=fy-b/200.;
+ vec3 xyz=vec3(.95047*labInv(fx),labInv(fy),1.08883*labInv(fz));
+ vec3 c=vec3(dot(xyz,vec3(3.2404542,-1.5371385,-.4985314)),dot(xyz,vec3(-.969266,1.8760108,.041556)),dot(xyz,vec3(.0556434,-.2040259,1.0572252)));
+ return clamp(encodedRgb(c),0.,1.);
+}
+vec4 rgbToCmyk(vec3 rgb){
+ float k=1.-max(max(rgb.r,rgb.g),rgb.b),denom=1.-k;
+ vec3 cmy=denom>1e-5?(vec3(1.)-rgb-k)/denom:vec3(0.);
+ return vec4(clamp(cmy,0.,1.),clamp(k,0.,1.));
+}
+vec3 cmykToRgb(vec4 cmyk){return clamp((1.-cmyk.rgb)*(1.-cmyk.a),0.,1.);}
 const float HC[8]=float[8](0.,.0833,.1667,.3333,.5,.6667,.75,.8333); // red..magenta
 void main(){
- vec3 c=pow(texture(uImg,uCrop.xy+v*(1.-uCrop.zw)).rgb,vec3(2.2));
+ vec3 source=texture(uImg,uCrop.xy+v*(1.-uCrop.zw)).rgb;
+ // White balance is applied to the untouched source before creative color edits.
+ source*=uWb;
+ // RAW compensation is gated by the 16-bit RAW source texture.
+ if(uRawOn>.5){
+  source*=exp2(uRawExp);
+  float rawLum=max(luma(source),0.);
+  float highlightMask=smoothstep(.35,1.0,rawLum);
+  float recover=max(0.,uRawHi), lift=max(0.,-uRawHi);
+  source=mix(source,source/(1.+max(source-vec3(.35),vec3(0.))*recover*2.),highlightMask);
+  source=mix(source,source*(1.+max(source-vec3(.35),vec3(0.))*lift),highlightMask);
+  // RAW Shadow Compensation
+  float rawShadowMask = 1.0 - smoothstep(0.015, 0.45, rawLum);
+  source *= exp2(uRawSh * rawShadowMask);
+ }
+ vec3 c=pow(max(source,vec3(0.)),vec3(2.2));
  c*=vec3(1.+.25*uTemp+.05*uTint,1.-.15*uTint,1.-.25*uTemp+.05*uTint)*exp2(uExp);
  c=pow(max(c,0.),vec3(1./2.2));
  c=pow(max(c,0.),vec3(exp2(-uBri*.7)));
@@ -389,9 +472,19 @@ c *= exp2(tonalStops);
  float s=1.-smoothstep(0.,bw,Lg),hi=smoothstep(1.-bw,1.,Lg),m=max(0.,1.-s-hi);
  c+=uGS*s+uGM*m+uGH*hi+uGG+(uGL.x*s+uGL.y*m+uGL.z*hi+uGL.w)*.2;
  c=clamp(c,0.,1.);
- c=vec3(C(c.r,.25).a,C(c.g,.25).a,C(c.b,.25).a); // global curve
- float lum=luma(c);c=clamp(c+vec3(C(lum,.75).a-lum),0.,1.); // luminance curve
- c=vec3(C(c.r,.25).r,C(c.g,.25).g,C(c.b,.25).b); // R, G, B curves
+ if(uCurveMode<.5){
+  c=vec3(C(c.r,.125).a,C(c.g,.125).a,C(c.b,.125).a); // global curve
+  float lum=luma(c);c=clamp(c+vec3(C(lum,.375).a-lum),0.,1.); // luminance curve
+  c=vec3(C(c.r,.125).r,C(c.g,.125).g,C(c.b,.125).b); // R, G, B curves
+ }else if(uCurveMode<1.5){
+  vec4 cmyk=rgbToCmyk(c);
+  cmyk=vec4(C(cmyk.r,.625).r,C(cmyk.g,.625).g,C(cmyk.b,.625).b,C(cmyk.a,.625).a);
+  c=cmykToRgb(cmyk);
+ }else{
+  vec3 lab=rgbToLab(c);
+  lab=vec3(C(lab.x,.875).r,C(lab.y,.875).g,C(lab.z,.875).b);
+  c=labToRgb(lab);
+ }
  c=mix(c,texture(uLut,c*((uLutN-1.)/uLutN)+.5/uLutN).rgb,uLutAmt); // loaded .cube
  o=vec4(c,1);}`;
 const BLUR = `uniform sampler2D uSrc;uniform vec2 uDir;
@@ -431,23 +524,25 @@ void main(){vec2 p=(v-uC)*vec2(uRes.x/uRes.y,1.);float c=cos(uAng),s=sin(uAng);p
  o=vec4(a,0,0,1);}`;
 // Depth of field: lens-style disc blur driven by a blur-amount texture.
 // Today the amount comes from the AI subject mask; later a depth map can feed the same uMask.
-const DOF = `uniform sampler2D uSrc,uMask;uniform vec2 uRes;uniform float uRad,uFeather,uBokeh,uShow;uniform float uTaps;
-float amt(vec2 p){float mask=texture(uMask,p).r;float feather=max(uFeather,.001);return smoothstep(.5-feather*.5,.5+feather*.5,mask);} // 0 subject, 1 background
+const DOF = `uniform sampler2D uSrc,uMask;uniform vec2 uRes;uniform float uRad,uFeather,uBokeh,uShow,uDirect;uniform float uTaps;
+float amt(vec2 p){float mask=texture(uMask,p).r;if(uDirect>.5)return mask;float feather=max(uFeather,.001);return smoothstep(.5-feather*.5,.5+feather*.5,mask);} // direct lens mask, or thresholded 0 subject / 1 background depth mask
 void main(){float a=amt(v);
  if(uShow>.5){o=vec4(vec3(1.-a),1);return;}
  vec3 c=texture(uSrc,v).rgb;if(a<.01){o=vec4(c,1);return;}
  vec3 acc=vec3(0);float ws=0.;vec2 asp=vec2(uRes.y/uRes.x,1.);
- float j=fract(sin(dot(v*uRes,vec2(12.9898,78.233)))*43758.5453)*6.2832;
- for(int i=0;i<int(uTaps);i++){float r=sqrt((float(i)+.5)/uTaps),t=float(i)*2.39996+j;
+ for(int i=0;i<int(uTaps);i++){float r=sqrt((float(i)+.5)/uTaps),t=float(i)*2.39996;
   vec2 p=v+vec2(cos(t),sin(t))*r*uRad*a*asp;vec3 s=texture(uSrc,p).rgb;
-  float w=amt(p)*(1.+uBokeh*8.*pow(luma(s),4.))+1e-4; // background-only taps: no subject halo
+  float highlight=smoothstep(.65,.98,luma(s));
+  float w=amt(p)*(1.+uBokeh*3.*highlight)+1e-4; // background-only taps; boost highlights only
   acc+=s*w;ws+=w;}
  o=vec4(mix(c,acc/ws,a),1);}`;
 // Final pass: perspective, sharpen and shader effects (not in .cube)
-let dxTex = null, dxAsp = 1; // double exposure image
-let brushTex = null, blankTex = null; // painted mask, and an empty 1x1 fallback
+let dxTex = null,
+  dxAsp = 1; // double exposure image
+let brushTex = null,
+  blankTex = null; // painted mask, and an empty 1x1 fallback
 const FX = `uniform sampler2D uSrc,uBlur,uBloomT,uHalT,uGlowT,uTexT,uDehT;uniform mat3 uH;uniform vec2 uRes;uniform vec4 uCrop;
-uniform float uSharp,uEdge,uStructure,uGlow,uTex,uGrain,uVig,uDehaze,uBloom,uHal,uHalGL,uHalDst,uHalShift,uCA,uCAFall,uCABal,uCAAna,uGrainSz,uVigSz,uVigFe,uDuo,uDuoBal,uDuoCon;uniform vec4 uRed[8];uniform sampler2D uDx;uniform float uPix,uDrama,uDramaCl,uDramaDe,uFog,uFogH,uFogPatch,uDxA,uDxMode,uDxAsp;uniform vec3 uDuoA,uDuoB;
+uniform float uSharp,uEdge,uStructure,uGlow,uTex,uGrain,uVig,uVigRound,uDehaze,uBloom,uHal,uHalGL,uHalDst,uHalShift,uCA,uCAFall,uCABal,uCAAna,uGrainSz,uVigSz,uVigFe,uDuo,uDuoBal,uDuoCon;uniform vec4 uRed[8];uniform sampler2D uDx;uniform float uPix,uDrama,uDramaCl,uDramaDe,uFog,uFogH,uFogPatch,uDxA,uDxMode,uDxAsp;uniform vec3 uDuoA,uDuoB;
 uniform vec3 uHalCol;uniform vec4 uSel[8],uSelA[8]; // sel: x,y,radius,active  adj: bright,contrast,sat,structure
 uniform sampler2D uBrush,uMbMask,uSubjectMask;uniform float uMbAmt,uMbMode,uMbMaskMode,uMbSamples,uMbAng,uMbSize,uRelOn,uRelMethod,uBrushOn,uMaskExp,uMaskCon,uMaskSat,uMaskTemp,uMaskShow,uSubjectMaskOn,uSubjectMaskShow,uSubjectExp,uSubjectCon,uSubjectSat,uSubjectTemp,uBackgroundExp,uBackgroundCon,uBackgroundSat,uBackgroundTemp;uniform vec4 uRel1,uRel2,uRel3,uRelAmbient;uniform vec3 uRel1Color,uRel2Color,uRel3Color,uRelAmbientColor;uniform vec2 uRelCenter,uRelP1,uRelP2,uRelP3;uniform vec4 uGradOn,uGradInvert,uGradShow,uGradShape,uGradP1,uGradP2,uGradP3,uGradP4,uGradA1,uGradA2,uGradA3,uGradA4;uniform vec2 uMbC;
 float hash(vec2 p){return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453);}
@@ -500,7 +595,8 @@ void main(){
  vec3 q=uH*vec3(v*2.-1.,1.);vec2 uv=q.xy/q.z*.5+.5;
  if(any(lessThan(uv,vec2(0)))||any(greaterThan(uv,vec2(1)))){o=vec4(0,0,0,1);return;}
  vec2 px=1./uRes,r=uv-.5,asp=vec2(uRes.x/uRes.y,1.);
- vec2 off=r*vec2(1.+uCAAna,1.-.5*uCAAna)*uCA*.015*pow(length(r)*1.414,uCAFall);   // chromatic aberration
+ float caFalloff=uCAFall<=.0001?1.:pow(clamp(length(r)*1.414,0.,1.),uCAFall);
+ vec2 off=r*vec2(1.+uCAAna,1.-.5*uCAAna)*uCA*.015*caFalloff;   // UI falloff: 0 = less, 200 = normal, 400 = more edge falloff
  vec3 c=vec3(texture(uSrc,uv+off*(1.+uCABal)).r,texture(uSrc,uv).g,texture(uSrc,uv-off*(1.-uCABal)).b);
  vec3 n=texture(uSrc,uv+vec2(px.x,0)).rgb+texture(uSrc,uv-vec2(px.x,0)).rgb
        +texture(uSrc,uv+vec2(0,px.y)).rgb+texture(uSrc,uv-vec2(0,px.y)).rgb;
@@ -591,10 +687,89 @@ void main(){
   if(uSubjectMaskShow>.5)c=mix(c,vec3(.95,.45,.12),subject*.55);
  }
  if(uMaskShow>.5) c=mix(c,vec3(.2,.6,1.),brush*.6);
- c*=max(0.,1.+uVig*smoothstep(uVigSz,uVigSz+uVigFe+1e-3,length(r)*1.414));
+ float vigAspect=mix(1.,asp.x,clamp(uVigRound,0.,1.));
+ float vigDistance=length(r*vec2(vigAspect,1.))*2./sqrt(vigAspect*vigAspect+1.);
+ c*=max(0.,1.+uVig*smoothstep(uVigSz,uVigSz+uVigFe+1e-3,vigDistance));
  c+=(hash(floor(uv*uRes/uGrainSz))-.5)*uGrain*.15;
  o=vec4(clamp(c,0.,1.),1);}`;
-// Soft proof: treat the FX result as sRGB, convert to the output profile with
+// Best-effort screen-space preview; LMC's proprietary capture pipeline is not reproduced.
+const LMC_FX = `uniform sampler2D uSrc;
+uniform vec2 uTexel;
+uniform float uStrength,uSaturation,uRedGain,uGreenGain;
+uniform float uSharpA,uSharpB,uSharpEdge,uLumaNoise,uLumaA,uLumaB,uChromaA,uChromaB;
+uniform float uCg1,uCg2,uCg3,uCg4,uCg5,uCg6,uCg7,uCg8,uCg9,uCg10;
+uniform float uCctSat,uCctRed,uCctGreen,uCctBlue;
+uniform float uHue,uHueRed,uHueGreen,uHueBlue;
+vec3 rgbToYcc(vec3 c){
+  float y=dot(c,vec3(.2126,.7152,.0722));
+  return vec3(y,(c.b-y)/1.8556,(c.r-y)/1.5748);
+}
+vec3 yccToRgb(vec3 c){
+  float r=c.x+1.5748*c.z,b=c.x+1.8556*c.y;
+  return vec3(r,(c.x-.2126*r-.0722*b)/.7152,b);
+}
+vec3 rgbToHsv(vec3 c){
+  vec4 K=vec4(0.,-1./3.,2./3.,-1.);
+  vec4 p=mix(vec4(c.bg,K.wz),vec4(c.gb,K.xy),step(c.b,c.g));
+  vec4 q=mix(vec4(p.xyw,c.r),vec4(c.r,p.yzx),step(p.x,c.r));
+  float d=q.x-min(q.w,q.y),e=1e-10;
+  return vec3(abs(q.z+(q.w-q.y)/(6.*d+e)),d/(q.x+e),q.x);
+}
+vec3 hsvToRgb(vec3 c){
+  vec3 p=abs(fract(c.xxx+vec3(0.,2./3.,1./3.))*6.-3.);
+  return c.z*mix(vec3(1.),clamp(p-1.,0.,1.),c.y);
+}
+float hueDistance(float a,float b){return abs(fract(a-b+.5)-.5);}
+float hueBand(float h,float center){return 1.-smoothstep(.025,.11,hueDistance(h,center));}
+// CG1-10 are approximated as hue-sector chroma gains; their proprietary mapping is unknown.
+float cgGain(float h){
+  float w1=hueBand(h,0.),w2=hueBand(h,.1),w3=hueBand(h,.2),w4=hueBand(h,.3),w5=hueBand(h,.4);
+  float w6=hueBand(h,.5),w7=hueBand(h,.6),w8=hueBand(h,.7),w9=hueBand(h,.8),w10=hueBand(h,.9);
+  float total=w1+w2+w3+w4+w5+w6+w7+w8+w9+w10;
+  float adjustment=w1*(uCg1-1.)+w2*(uCg2-1.)+w3*(uCg3-1.)+w4*(uCg4-1.)+w5*(uCg5-1.)
+    +w6*(uCg6-1.)+w7*(uCg7-1.)+w8*(uCg8-1.)+w9*(uCg9-1.)+w10*(uCg10-1.);
+  return max(0.,1.+adjustment/max(total,1e-5));
+}
+void main(){
+  vec3 original=texture(uSrc,v).rgb;
+  vec3 center=rgbToYcc(original),sum=center;
+  float total=1.;
+  for(int y=-1;y<=1;y++)for(int x=-1;x<=1;x++){
+    if(x==0&&y==0)continue;
+    vec2 offset=vec2(float(x),float(y))*uTexel;
+    vec3 sampleYcc=rgbToYcc(texture(uSrc,clamp(v+offset,vec2(0.),vec2(1.))).rgb);
+    float spatial=(x==0||y==0)?1.:.70710678;
+    float weight=spatial*exp(-abs(sampleYcc.x-center.x)*24.);
+    sum+=sampleYcc*weight;total+=weight;
+  }
+  vec3 average=sum/total;
+  float lumaDenoise=max(0.,(uLumaNoise-1.)*.45+(uLumaA-1.)*.3+(uLumaB-1.)*.25);
+  float chromaDenoise=max(0.,(uChromaA-1.)*.5+(uChromaB-1.)*.5);
+  float edge=smoothstep(.015,.16,abs(center.x-average.x));
+  center.x=mix(center.x,average.x,clamp(1.-exp(-lumaDenoise*.65),0.,.9)*(1.-edge*.8));
+  center.yz=mix(center.yz,average.yz,clamp(1.-exp(-chromaDenoise*.7),0.,.95)*(1.-edge*.4));
+  float sharpAmount=clamp((uSharpA-1.)*.55+(uSharpB-1.)*.25+(uSharpEdge-1.)*.2,-1.,2.);
+  float detailMask=smoothstep(.003,.08,abs(center.x-average.x));
+  center.x=clamp(center.x+(center.x-average.x)*sharpAmount*detailMask,0.,1.);
+  vec3 gains=vec3(max(uRedGain,0.),max(uGreenGain,0.),1.);
+  // Normalize boosts before applying them so channel gains retain highlight headroom.
+  gains/=max(1.,max(gains.r,max(gains.g,gains.b)));
+  vec3 balanced=clamp(yccToRgb(center),0.,1.)*gains;
+  vec3 hsv=rgbToHsv(max(balanced,vec3(0.)));
+  float redMask=1.-smoothstep(.035,.18,hueDistance(hsv.x,0.));
+  float greenMask=1.-smoothstep(.035,.18,hueDistance(hsv.x,1./3.));
+  float blueMask=1.-smoothstep(.035,.18,hueDistance(hsv.x,2./3.));
+  hsv.y=clamp(hsv.y*max(uSaturation,0.)*max(uCctSat,0.)
+    *mix(1.,max(uCctRed,0.),redMask)
+    *mix(1.,max(uCctGreen,0.),greenMask)
+    *mix(1.,max(uCctBlue,0.),blueMask)
+    *max(cgGain(hsv.x),0.),0.,1.);
+  float hueShift=uHue+uHueRed*redMask+uHueGreen*greenMask+uHueBlue*blueMask;
+  hsv.x=fract(hsv.x+hueShift/360.);
+  vec3 processed=hsvToRgb(hsv);
+  o=vec4(clamp(mix(original,processed,clamp(uStrength,0.,1.)),0.,1.),1.);
+}`;
+// Soft proof: treat the rendered result as sRGB, convert to the output profile with
 // relative colorimetric intent, clip to that profile's gamut, then convert back
 // to the assumed sRGB display.  This is a preview-only pass; exports read the
 // unproofed FX texture instead of the canvas.
@@ -734,7 +909,7 @@ function freeProofRT() {
   }
 }
 function ensureProofRT() {
-  // full-size 8-bit copy of the unproofed FX result; only allocated while
+  // full-size 8-bit copy of the unproofed result; only allocated while
   // soft proofing is enabled, and rebuilt when the canvas size changes
   const w = cv.width,
     h = cv.height;
@@ -753,7 +928,7 @@ function readTarget(rt) {
   gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px);
   gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   const row = new Uint8ClampedArray(w * 4);
-  for (let y = 0; y < (h >> 1); y++) {
+  for (let y = 0; y < h >> 1; y++) {
     const a = y * w * 4,
       b = (h - 1 - y) * w * 4;
     row.set(px.subarray(a, a + w * 4));
@@ -766,9 +941,7 @@ async function captureBitmap(size) {
   // Snapshots are the unproofed image used by exports, scopes and analysis.
   // When soft proofing is on, read from the unproofed FX texture instead of
   // the proofed display canvas.
-  const s = size
-    ? Math.min(1, size / Math.max(cv.width, cv.height))
-    : 1;
+  const s = size ? Math.min(1, size / Math.max(cv.width, cv.height)) : 1;
   const w = Math.max(1, Math.round(cv.width * s)),
     h = Math.max(1, Math.round(cv.height * s));
   if (!proofOn || !proofRT)
@@ -819,9 +992,16 @@ async function captureBitmap(size) {
 }
 async function captureBeforeBitmap(size) {
   const scale = size ? Math.min(1, size / Math.max(cv.width, cv.height)) : 1;
-  const w = Math.max(1, Math.round(cv.width * scale)), h = Math.max(1, Math.round(cv.height * scale));
+  const w = Math.max(1, Math.round(cv.width * scale)),
+    h = Math.max(1, Math.round(cv.height * scale));
   const out = target(w, h, true);
-  draw(prog.before, out, { uSrc: imgTex }, { uCrop: cropCut });
+  // Keep the original preview aligned with the edited preview's Perspective transform.
+  draw(
+    prog.before,
+    out,
+    { uSrc: imgTex },
+    { uCrop: cropCut, uH: perspective() },
+  );
   const bitmap = await createImageBitmap(readTarget(out));
   free(out);
   return bitmap;
@@ -903,19 +1083,63 @@ function curve(pts) {
   return o;
 }
 function updateCurve() {
-  const c = P.curves,
-    r = curve(c.r),
-    g = curve(c.g),
-    b = curve(c.b),
-    a = curve(c.master),
-    l = curve(c.lum),
-    d = new Float32Array(2048);
+  const c = mergeCurveState(D.curves, P.curves);
+  P.curves = c;
+  const rgb = c.rgb,
+    cmyk = c.cmyk,
+    lab = c.lab,
+    r = curve(rgb.r),
+    g = curve(rgb.g),
+    b = curve(rgb.b),
+    a = curve(rgb.master),
+    l = curve(rgb.lum),
+    cyan = curve(cmyk.c),
+    magenta = curve(cmyk.m),
+    yellow = curve(cmyk.y),
+    black = curve(cmyk.k),
+    lightness = curve(lab.l),
+    labA = curve(lab.a),
+    labB = curve(lab.b),
+    d = new Float32Array(4096);
   for (let i = 0; i < 256; i++) {
     d.set([r[i], g[i], b[i], a[i]], i * 4);
     d.set([l[i], l[i], l[i], l[i]], 1024 + i * 4);
+    d.set([cyan[i], magenta[i], yellow[i], black[i]], 2048 + i * 4);
+    d.set([lightness[i], labA[i], labB[i], 1], 3072 + i * 4);
   }
   gl.bindTexture(gl.TEXTURE_2D, curveTex);
-  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, 256, 2, 0, gl.RGBA, gl.FLOAT, d);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, 256, 4, 0, gl.RGBA, gl.FLOAT, d);
+}
+
+function mergeCurveState(current, incoming) {
+  const value = incoming && typeof incoming === "object" ? incoming : {};
+  const hasSpaces = value.rgb || value.cmyk || value.lab;
+  const legacyRgb = hasSpaces ? {} : value;
+  const hasLegacyRgb = ["master", "lum", "r", "g", "b"].some((key) =>
+    Array.isArray(legacyRgb[key]),
+  );
+  const rgbPatch = {};
+  for (const key of ["master", "lum", "r", "g", "b"]) {
+    const points = hasSpaces ? value.rgb?.[key] : legacyRgb[key];
+    if (Array.isArray(points)) rgbPatch[key] = points;
+  }
+  const rgb = { ...current.rgb, ...rgbPatch };
+  const cmyk = { ...current.cmyk };
+  for (const key of ["c", "m", "y", "k"])
+    if (Array.isArray(value.cmyk?.[key])) cmyk[key] = value.cmyk[key];
+  const lab = { ...current.lab };
+  for (const key of ["l", "a", "b"])
+    if (Array.isArray(value.lab?.[key])) lab[key] = value.lab[key];
+  return {
+    mode: ["rgb", "cmyk", "lab"].includes(value.mode)
+      ? value.mode
+      : hasLegacyRgb
+        ? "rgb"
+        : current.mode || "rgb",
+    rgb,
+    cmyk,
+    lab,
+  };
 }
 
 const v4 = (arr, f) => ({
@@ -928,7 +1152,8 @@ const hueRGB = (h) =>
     const k = (n + h / 60) % 6;
     return 1 - Math.max(0, Math.min(k, 4 - k, 1));
   });
-function colorUniforms() {
+
+function colorUniforms(includeRaw = true) {
   // uCrop = left, bottom, and the cut-off width and height (all zero = whole image)
   const pk = P.picks || [];
   const hsl = [],
@@ -957,10 +1182,16 @@ function colorUniforms() {
     uBri: P.brightness,
     uTemp: P.temp,
     uTint: P.tint,
+    uWb: P.wbGain || [1, 1, 1],
     uVib: P.vibrance,
     uSat: P.saturation,
     uBlend: P.gBlend,
     uBal: P.gBal,
+    uCurveMode: ({ rgb: 0, cmyk: 1, lab: 2 })[P.curves?.mode] ?? 0,
+    uRawExp: includeRaw ? P.rawExposureComp || 0 : 0,
+    uRawHi: includeRaw ? P.rawHighlightsComp || 0 : 0,
+    uRawSh: includeRaw ? P.rawShadowComp || 0 : 0,
+    uRawOn: includeRaw && imgFloat ? 1 : 0,
     uHsl: hsl,
     ...G,
     uGL: R.map((r) => P[`g${r}l`] || 0),
@@ -1031,10 +1262,23 @@ function blurAt(k, size) {
   }
   return src;
 }
-function maskUniforms(near, far, sensitivity = P.dofSens, feather = P.dofFeather, grow = P.dofGrow, depthPoints = P.depthPoints, edgeFeather = 0) {
+function maskUniforms(
+  near,
+  far,
+  sensitivity = P.dofSens,
+  feather = P.dofFeather,
+  grow = P.dofGrow,
+  depthPoints = P.depthPoints,
+  edgeFeather = 0,
+) {
   return {
-    uRes: [T.full.w, T.full.h], uThr: 1 - sensitivity, uFeather: feather * 0.5, uEdgeFeather: edgeFeather,
-    uGrow: grow, uNear: near, uFar: far,
+    uRes: [T.full.w, T.full.h],
+    uThr: 1 - sensitivity,
+    uFeather: feather * 0.5,
+    uEdgeFeather: edgeFeather,
+    uGrow: grow,
+    uNear: near,
+    uFar: far,
     uCrop: cropCut,
     uDp: v4(depthPoints || [], (p) => [p.x, 1 - p.y, p.depth, p.range || 0.2]),
   };
@@ -1042,13 +1286,17 @@ function maskUniforms(near, far, sensitivity = P.dofSens, feather = P.dofFeather
 // small top-down depth map (before Near/Far) for the 3D preview
 function depthMap() {
   if (!img || !hasMask) return;
-  const w = 96, h = Math.max(2, Math.round((96 * T.full.h) / T.full.w)), t = target(w, h);
+  const w = 96,
+    h = Math.max(2, Math.round((96 * T.full.h) / T.full.w)),
+    t = target(w, h);
   draw(prog.mask, t, { uMask: maskTex }, maskUniforms(0, 1));
   const raw = ext ? new Float32Array(w * h * 4) : new Uint8Array(w * h * 4);
   gl.readPixels(0, 0, w, h, gl.RGBA, ext ? gl.FLOAT : gl.UNSIGNED_BYTE, raw);
   free(t);
-  const data = Uint8ClampedArray.from(raw, (x) => (ext ? x * 255 : x)), out = new Uint8ClampedArray(data.length);
-  for (let y = 0; y < h; y++) out.set(data.subarray((h - 1 - y) * w * 4, (h - y) * w * 4), y * w * 4);
+  const data = Uint8ClampedArray.from(raw, (x) => (ext ? x * 255 : x)),
+    out = new Uint8ClampedArray(data.length);
+  for (let y = 0; y < h; y++)
+    out.set(data.subarray((h - 1 - y) * w * 4, (h - y) * w * 4), y * w * 4);
   postMessage({ type: "depth", width: w, height: h, data: out }, [out.buffer]);
 }
 // draw the blur in strips so one huge GPU job cannot trip the driver watchdog
@@ -1058,11 +1306,12 @@ function drawBands(pr, out, texs, uni) {
   for (let y = 0; y < out.h; y += size) {
     gl.scissor(0, y, out.w, size);
     draw(pr, out, texs, { ...uni, uTaps: S < 1 ? 32 : 96 });
-    gl.finish();
   }
   gl.disable(gl.SCISSOR_TEST);
+  gl.flush(); // Submit the strips without blocking on GPU completion.
 }
-const rgb = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
+const rgb = (hex) =>
+  [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
 function render() {
   dirty = false;
   lastRender = performance.now();
@@ -1081,12 +1330,28 @@ function render() {
   const needMotionMask = P.mb > 0 && on("mb") && P.mbMaskMode > 0,
     lensActive = on("lens") && (P.lens || P.lensShow);
   if (hasMask && lensActive) {
-    draw(prog.mask, T.subjectMask, { uMask: maskTex },
-      maskUniforms(0, 1, P.subjectSens, P.subjectMaskFeather, 0, [], P.subjectMaskFeather));
+    draw(
+      prog.mask,
+      T.subjectMask,
+      { uMask: maskTex },
+      maskUniforms(
+        0,
+        1,
+        P.subjectSens,
+        P.subjectMaskFeather,
+        0,
+        [],
+        P.subjectMaskFeather,
+      ),
+    );
   }
   if (P.noise > 0) {
-    draw(prog.nr, T.nr, { uSrc: T.full.t },
-      { uRes: [T.full.w, T.full.h], uAmt: P.noise, uCol: P.noiseColor });
+    draw(
+      prog.nr,
+      T.nr,
+      { uSrc: T.full.t },
+      { uRes: [T.full.w, T.full.h], uAmt: P.noise, uCol: P.noiseColor },
+    );
     base = T.nr;
   }
   SRC = base.t;
@@ -1102,7 +1367,7 @@ function render() {
         uMode: P.lensMode,
         uSize: P.lensSize,
         uTrans: P.lensTrans,
-        uAng: (P.lensAngle * Math.PI) / 180,
+        uAng: ((P.lensMode < 0.5 ? 1 : -1) * (P.lensAngle * Math.PI)) / 180, // Linear and ellipse overlays use opposite angle conventions.
         uRatio: P.lensRatio,
         uDp: v4(P.lensDepthPoints || [], (p) => [p.x, 1 - p.y, p.depth, 1]),
         uUseDepth: hasMask ? 1 : 0,
@@ -1115,6 +1380,8 @@ function render() {
       {
         uRes: [T.full.w, T.full.h],
         uRad: P.lens * 0.04,
+        uFeather: 0,
+        uDirect: 1, // Lens mask already contains its own Transition gradient.
         uBokeh: P.lensBokeh,
         uShow: P.lensShow ? 1 : 0,
       },
@@ -1125,8 +1392,15 @@ function render() {
       prog.mask,
       T.m,
       { uMask: maskTex },
-      maskUniforms(P.dofNear, P.dofFar, P.dofSens, P.dofFeather, P.dofGrow, P.depthPoints,
-        Math.min(1, P.subjectMaskFeather + P.dofFeather)),
+      maskUniforms(
+        P.dofNear,
+        P.dofFar,
+        P.dofSens,
+        P.dofFeather,
+        P.dofGrow,
+        P.depthPoints,
+        Math.min(1, P.subjectMaskFeather + P.dofFeather),
+      ),
     );
     drawBands(
       prog.dof,
@@ -1136,24 +1410,54 @@ function render() {
         uRes: [T.full.w, T.full.h],
         uRad: P.dof * 0.04,
         uFeather: P.dofFeather * 0.5,
+        uDirect: 0,
         uBokeh: P.dofBokeh,
         uShow: P.dofShowMask ? 1 : 0,
       },
     );
     SRC = T.dof.t;
   }
-  if (P.sharpen < 0 || P.structure > 0 || P.drama > 0 || (P.points || []).length) {
+  if (
+    P.sharpen < 0 ||
+    P.structure > 0 ||
+    P.drama > 0 ||
+    (P.points || []).length
+  ) {
     // only when sharpen-blur or selective points read this copy
     draw(prog.blur, T.q1, { uSrc: SRC }, { uDir: [3 / T.q1.w, 0] });
     draw(prog.blur, T.q2, { uSrc: T.q1.t }, { uDir: [0, 3 / T.q1.h] });
   }
   if (hasMask && needMotionMask) {
-    draw(prog.mask, T.subjectMask, { uMask: maskTex },
-      maskUniforms(P.subjectNear, P.subjectFar, P.subjectSens, P.subjectMaskFeather, 0, [], P.subjectMaskFeather));
+    draw(
+      prog.mask,
+      T.subjectMask,
+      { uMask: maskTex },
+      maskUniforms(
+        P.subjectNear,
+        P.subjectFar,
+        P.subjectSens,
+        P.subjectMaskFeather,
+        0,
+        [],
+        P.subjectMaskFeather,
+      ),
+    );
   }
   if (hasSubjectMask && (P.subjectMaskOn || P.subjectMaskShow)) {
-    draw(prog.mask, T.subjectAdjustMask, { uMask: subjectMaskTex },
-      maskUniforms(P.subjectNear, P.subjectFar, P.subjectSens, P.subjectMaskFeather, 0, [], P.subjectMaskFeather));
+    draw(
+      prog.mask,
+      T.subjectAdjustMask,
+      { uMask: subjectMaskTex },
+      maskUniforms(
+        P.subjectNear,
+        P.subjectFar,
+        P.subjectSens,
+        P.subjectMaskFeather,
+        0,
+        [],
+        P.subjectMaskFeather,
+      ),
+    );
   }
   const bloomT =
     on("bloom") && P.bloom
@@ -1166,9 +1470,10 @@ function render() {
   const glowT = P.glow ? blurAt("gl", P.glowSize) : T.q2.t,
     texT = P.texture ? blurAt("tx", P.texSize) : T.q2.t,
     dehT = P.dehaze ? blurAt("dh", P.dehSize) : T.q2.t;
+  const lmcTarget = LMC.enabled ? ensureLmcTarget() : out;
   draw(
     prog.fx,
-    out,
+    lmcTarget,
     {
       uSrc: SRC,
       uBlur: T.q2.t,
@@ -1176,11 +1481,15 @@ function render() {
       uHalT: halT,
       uGlowT: glowT,
       uTexT: texT,
-      uDehT: dehT, uDx: dxTex || imgTex, uBrush: brushTex || blankTex,
-      uMbMask: T.subjectMask.t, uSubjectMask: T.subjectAdjustMask.t,
+      uDehT: dehT,
+      uDx: dxTex || imgTex,
+      uBrush: brushTex || blankTex,
+      uMbMask: T.subjectMask.t,
+      uSubjectMask: T.subjectAdjustMask.t,
     },
     {
-      uH: perspective(), uCrop: cropCut,
+      uH: perspective(),
+      uCrop: cropCut,
       uRes: [T.full.w, T.full.h],
       uGrainSz: 1 + P.grainSize * 3,
       uVigSz: P.vigSize,
@@ -1191,36 +1500,83 @@ function render() {
       uGlow: P.glow,
       uTex: P.texture,
       uGrain: P.grain,
-      uDuo: P.duo, uDuoBal: P.duoBal, uDuoCon: P.duoCon,
+      uDuo: P.duo,
+      uDuoBal: P.duoBal,
+      uDuoCon: P.duoCon,
       uRed: v4(P.redEyes || [], (p) => [p.x, 1 - p.y, p.r, p.k]),
-      uPix: P.pix, uDrama: P.drama, uDramaCl: P.dramaClarity, uDramaDe: P.dramaDesat,
-      uFog: P.fog, uFogH: P.fogHeight, uFogPatch: P.fogPatch,
-      uDxA: dxTex ? P.dx : 0, uDxMode: P.dxMode, uDxAsp: dxAsp,
-      uMbAmt: P.mb * on("mb"), uMbMode: P.mbMode,
-      uMbMaskMode: hasMask ? (Number(P.mbMaskMode) || 0) : 0,
+      uPix: P.pix,
+      uDrama: P.drama,
+      uDramaCl: P.dramaClarity,
+      uDramaDe: P.dramaDesat,
+      uFog: P.fog,
+      uFogH: P.fogHeight,
+      uFogPatch: P.fogPatch,
+      uDxA: dxTex ? P.dx : 0,
+      uDxMode: P.dxMode,
+      uDxAsp: dxAsp,
+      uMbAmt: P.mb * on("mb"),
+      uMbMode: P.mbMode,
+      uMbMaskMode: hasMask ? Number(P.mbMaskMode) || 0 : 0,
       uMbSamples: maskPainting ? 2 : 8,
-      uMbAng: P.mbAngle, uMbSize: P.mbSize,
+      uMbAng: P.mbAngle,
+      uMbSize: P.mbSize,
       uMbC: [P.mbX, 1 - P.mbY],
-      uRelOn: P.relightOn ? 1 : 0, uRelMethod: P.relightMethod,
+      uRelOn: P.relightOn ? 1 : 0,
+      uRelMethod: P.relightMethod,
       uRelCenter: [P.relightCenterX, 1 - P.relightCenterY],
-      uRelP1: [P.relightX, 1 - P.relightY], uRelP2: [P.relightX2, 1 - P.relightY2], uRelP3: [P.relightX3, 1 - P.relightY3],
-      uRel1: [P.relight1Strength, P.relight1Radius, P.relight1Softness, P.relight1Warm],
-      uRel2: [P.relight2Strength, P.relight2Radius, P.relight2Softness, P.relight2Warm],
-      uRel3: [P.relight3Strength, P.relight3Radius, P.relight3Softness, P.relight3Warm],
-      uRelAmbient: [P.relight4Strength, P.relight4Radius, P.relight4Softness, P.relight4Warm],
-      uRel1Color: [P.relight1Hue, P.relight1Sat, P.relight1Opacity], uRel2Color: [P.relight2Hue, P.relight2Sat, P.relight2Opacity],
+      uRelP1: [P.relightX, 1 - P.relightY],
+      uRelP2: [P.relightX2, 1 - P.relightY2],
+      uRelP3: [P.relightX3, 1 - P.relightY3],
+      uRel1: [
+        P.relight1Strength,
+        P.relight1Radius,
+        P.relight1Softness,
+        P.relight1Warm,
+      ],
+      uRel2: [
+        P.relight2Strength,
+        P.relight2Radius,
+        P.relight2Softness,
+        P.relight2Warm,
+      ],
+      uRel3: [
+        P.relight3Strength,
+        P.relight3Radius,
+        P.relight3Softness,
+        P.relight3Warm,
+      ],
+      uRelAmbient: [
+        P.relight4Strength,
+        P.relight4Radius,
+        P.relight4Softness,
+        P.relight4Warm,
+      ],
+      uRel1Color: [P.relight1Hue, P.relight1Sat, P.relight1Opacity],
+      uRel2Color: [P.relight2Hue, P.relight2Sat, P.relight2Opacity],
       uRel3Color: [P.relight3Hue, P.relight3Sat, P.relight3Opacity],
       uRelAmbientColor: [P.relight4Hue, P.relight4Sat, P.relight4Opacity],
       uSubjectMaskOn: hasSubjectMask && P.subjectMaskOn ? 1 : 0,
       uSubjectMaskShow: hasSubjectMask && P.subjectMaskShow ? 1 : 0,
-      uSubjectExp: P.subjectExp, uSubjectCon: P.subjectCon, uSubjectSat: P.subjectSat, uSubjectTemp: P.subjectTemp,
-      uBackgroundExp: P.backgroundExp, uBackgroundCon: P.backgroundCon, uBackgroundSat: P.backgroundSat, uBackgroundTemp: P.backgroundTemp,
-      uBrushOn: brushTex ? 1 : 0, uMaskExp: P.maskExp, uMaskCon: P.maskCon, uMaskSat: P.maskSat,
-      uMaskTemp: P.maskTemp, uMaskShow: P.maskShow ? 1 : 0,
-      uGradOn: [1, 2, 3, 4].map(n => P.gradMaskOn && P[`grad${n}On`] ? 1 : 0),
-      uGradInvert: [1, 2, 3, 4].map(n => P[`grad${n}Invert`] ? 1 : 0),
-      uGradShow: [1, 2, 3, 4].map(n => P[`grad${n}Show`] ? 1 : 0),
-      uGradShape: [1, 2, 3, 4].map(n => P[`grad${n}Shape`]),
+      uSubjectExp: P.subjectExp,
+      uSubjectCon: P.subjectCon,
+      uSubjectSat: P.subjectSat,
+      uSubjectTemp: P.subjectTemp,
+      uBackgroundExp: P.backgroundExp,
+      uBackgroundCon: P.backgroundCon,
+      uBackgroundSat: P.backgroundSat,
+      uBackgroundTemp: P.backgroundTemp,
+      uBrushOn: brushTex ? 1 : 0,
+      uMaskExp: P.maskExp,
+      uMaskCon: P.maskCon,
+      uMaskSat: P.maskSat,
+      uMaskTemp: P.maskTemp,
+      uMaskShow: P.maskShow ? 1 : 0,
+      uGradOn: [1, 2, 3, 4].map((n) =>
+        P.gradMaskOn && P[`grad${n}On`] ? 1 : 0,
+      ),
+      uGradInvert: [1, 2, 3, 4].map((n) => (P[`grad${n}Invert`] ? 1 : 0)),
+      uGradShow: [1, 2, 3, 4].map((n) => (P[`grad${n}Show`] ? 1 : 0)),
+      uGradShape: [1, 2, 3, 4].map((n) => P[`grad${n}Shape`]),
       uGradP1: [P.grad1X1, 1 - P.grad1Y1, P.grad1X2, 1 - P.grad1Y2],
       uGradP2: [P.grad2X1, 1 - P.grad2Y1, P.grad2X2, 1 - P.grad2Y2],
       uGradP3: [P.grad3X1, 1 - P.grad3Y1, P.grad3X2, 1 - P.grad3Y2],
@@ -1229,8 +1585,10 @@ function render() {
       uGradA2: [P.grad2Exp, P.grad2Con, P.grad2Sat, P.grad2Temp],
       uGradA3: [P.grad3Exp, P.grad3Con, P.grad3Sat, P.grad3Temp],
       uGradA4: [P.grad4Exp, P.grad4Con, P.grad4Sat, P.grad4Temp],
-      uDuoA: rgb(P.duoShadow), uDuoB: rgb(P.duoHigh),
+      uDuoA: rgb(P.duoShadow),
+      uDuoB: rgb(P.duoHigh),
       uVig: P.vignette,
+      uVigRound: P.vigRound,
       uDehaze: P.dehaze,
       uBloom: P.bloom * on("bloom"),
       uHal: P.hal * on("hal"),
@@ -1251,12 +1609,53 @@ function render() {
       ]),
     },
   );
-  if (proof)
-    draw(prog.proof, null, { uSrc: proofRT.t }, proofUniforms());
+  if (LMC.enabled) {
+    const p = LMC.params;
+    draw(
+      prog.lmc,
+      out,
+      { uSrc: lmcTarget.t },
+      {
+        uTexel: [1 / Math.max(cv.width, 1), 1 / Math.max(cv.height, 1)],
+        uStrength: LMC.strength,
+        uSaturation: p.saturation,
+        uRedGain: p.redGain,
+        uGreenGain: p.greenGain,
+        uSharpA: p.sharpnessA,
+        uSharpB: p.sharpnessB,
+        uSharpEdge: p.sharpnessEdge,
+        uLumaNoise: p.lumaNoise,
+        uLumaA: p.lumaA,
+        uLumaB: p.lumaB,
+        uChromaA: p.chromaA,
+        uChromaB: p.chromaB,
+        uCg1: p.cg1,
+        uCg2: p.cg2,
+        uCg3: p.cg3,
+        uCg4: p.cg4,
+        uCg5: p.cg5,
+        uCg6: p.cg6,
+        uCg7: p.cg7,
+        uCg8: p.cg8,
+        uCg9: p.cg9,
+        uCg10: p.cg10,
+        uCctSat: p.cctSat,
+        uCctRed: p.cctRed,
+        uCctGreen: p.cctGreen,
+        uCctBlue: p.cctBlue,
+        uHue: p.hue,
+        uHueRed: p.hueRed,
+        uHueGreen: p.hueGreen,
+        uHueBlue: p.hueBlue,
+      },
+    );
+  }
+  if (proof) draw(prog.proof, null, { uSrc: proofRT.t }, proofUniforms());
 }
 // Depth of field / lens blur are GPU heavy: render at most once per HEAVY_MS while they are on
 let HEAVY_MS = 500;
-let lastRender = 0, pendingT = 0;
+let lastRender = 0,
+  pendingT = 0;
 const heavy = () =>
   (P.lensOn !== false && (P.lens > 0 || P.lensShow)) ||
   (P.dofOn !== false && hasMask && (P.dof > 0 || P.dofShowMask));
@@ -1265,21 +1664,33 @@ function request() {
   if (dirty && !interactive) return;
   if (!dirty) dirty = true;
   clearTimeout(pendingT);
-  const wait = heavy() && !interactive
-    ? Math.max(0, HEAVY_MS - (performance.now() - lastRender))
-    : 0;
-  const run = () => (self.requestAnimationFrame || setTimeout)(() => {
-    if (!dirty) return; // a snapshot already drew this frame
-    if (!img) { dirty = false; return; }
-    try {
-      postMessage({ type: "rendering" });
-      render();
-      postMessage({ type: "rendered", width: imgW, height: imgH, sourceWidth: srcW, sourceHeight: srcH });
-    } catch (e) {
-      dirty = false;
-      postMessage({ type: "error", message: e?.message || String(e) });
-    }
-  });
+  const wait =
+    heavy() && !interactive
+      ? Math.max(0, HEAVY_MS - (performance.now() - lastRender))
+      : 0;
+  const run = () =>
+    (self.requestAnimationFrame || setTimeout)(() => {
+      if (!dirty) return; // a snapshot already drew this frame
+      if (!img) {
+        dirty = false;
+        return;
+      }
+      try {
+        postMessage({ type: "rendering" });
+        render();
+        postMessage({
+          type: "rendered",
+          width: imgW,
+          height: imgH,
+          sourceWidth: srcW,
+          sourceHeight: srcH,
+          previewScale: S,
+        });
+      } catch (e) {
+        dirty = false;
+        postMessage({ type: "error", message: e?.message || String(e) });
+      }
+    });
   pendingT = setTimeout(run, wait);
 }
 
@@ -1340,6 +1751,17 @@ function preview(size) {
     out.buffer,
   ]);
 }
+function aiEraseSource() {
+  if (!img || !imgTex || !srcW || !srcH)
+    throw new Error("Open an image before starting AI Erase.");
+  const out = target(srcW, srcH, true);
+  try {
+    draw(prog.copy, out, { uSrc: imgTex }, {});
+    return readTarget(out);
+  } finally {
+    free(out);
+  }
+}
 function setLut(n, data) {
   // 3D LUT from a .cube file (R changes fastest)
   gl.bindTexture(gl.TEXTURE_3D, lutTex);
@@ -1396,6 +1818,15 @@ function buildTargets() {
   ])
     T[k] = target(qw, qh);
 }
+function ensureLmcTarget() {
+  const w = cv.width,
+    h = cv.height;
+  if (!T.lmc || T.lmc.w !== w || T.lmc.h !== h) {
+    free(T.lmc);
+    T.lmc = target(w, h);
+  }
+  return T.lmc;
+}
 function setScale(k) {
   if (!img || k === S) return;
   S = k;
@@ -1408,11 +1839,14 @@ function setScale(k) {
   request();
 }
 // crop = [x, y, w, h] from the top left; everything after the first pass sees the cropped photo
-let srcW = 1, srcH = 1, cropCut = [0, 0, 0, 0];
+let srcW = 1,
+  srcH = 1,
+  cropCut = [0, 0, 0, 0];
 function applyCrop() {
   const [x, y, w, h] = P.crop || [0, 0, 1, 1];
   cropCut = [x, 1 - y - h, 1 - w, 1 - h];
-  const W = Math.max(1, Math.round(srcW * w)), H = Math.max(1, Math.round(srcH * h));
+  const W = Math.max(1, Math.round(srcW * w)),
+    H = Math.max(1, Math.round(srcH * h));
   if (!img || (W === imgW && H === imgH)) return;
   imgW = W;
   imgH = H;
@@ -1420,7 +1854,13 @@ function applyCrop() {
   cv.height = Math.max(1, Math.round(imgH * S));
   freeProofRT();
   buildTargets();
-  postMessage({ type: "dimensions", width: imgW, height: imgH, sourceWidth: srcW, sourceHeight: srcH });
+  postMessage({
+    type: "dimensions",
+    width: imgW,
+    height: imgH,
+    sourceWidth: srcW,
+    sourceHeight: srcH,
+  });
 }
 function resize(w, h) {
   srcW = w;
@@ -1438,7 +1878,13 @@ function resize(w, h) {
   freeProofRT();
   buildTargets();
   applyCrop();
-  postMessage({ type: "dimensions", width: imgW, height: imgH, sourceWidth: srcW, sourceHeight: srcH });
+  postMessage({
+    type: "dimensions",
+    width: imgW,
+    height: imgH,
+    sourceWidth: srcW,
+    sourceHeight: srcH,
+  });
   request();
 }
 let holding = false; // true while a slider, wheel or curve is held down
@@ -1448,7 +1894,15 @@ function settle() {
 }
 function editing() {
   // a control moved: draw at working scale now, go back to full quality after 250 ms of rest
-  setScale(imgW ? Math.min(1, (heavy() ? Math.min(1000, PREVIEW_MAX) : PREVIEW_MAX) / Math.max(imgW, imgH)) : 1);
+  setScale(
+    imgW
+      ? Math.min(
+          1,
+          (heavy() ? Math.min(1000, PREVIEW_MAX) : PREVIEW_MAX) /
+            Math.max(imgW, imgH),
+        )
+      : 1,
+  );
   clearTimeout(idleT);
   settle();
   request();
@@ -1516,6 +1970,76 @@ async function setImage(bmp) {
   resize(w, h);
 }
 
+function wbGainsFromRGB(rgb) {
+  const linear = rgb.map((v) => Math.pow(Math.max(1e-4, Math.min(1, v)), 2.2));
+  const target = Math.cbrt(linear[0] * linear[1] * linear[2]);
+  const gains = linear.map((v) => target / Math.max(v, 1e-4));
+  const green = Math.max(gains[1], 1e-4);
+  return gains.map((v) => Math.max(0.25, Math.min(4, v / green)));
+}
+function readOriginalPixel(px, py) {
+  if (imgFloat) {
+    const pixel = new Float32Array(4);
+    gl.readPixels(px, py, 1, 1, gl.RGBA, gl.FLOAT, pixel);
+    return [pixel[0], pixel[1], pixel[2]];
+  }
+  const pixel = new Uint8Array(4);
+  gl.readPixels(px, py, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+  return [pixel[0] / 255, pixel[1] / 255, pixel[2] / 255];
+}
+function sampleOriginalWhiteBalance(x, y) {
+  if (!imgTex || !imgW || !imgH) return [1, 1, 1];
+  const fb = gl.createFramebuffer();
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+  gl.framebufferTexture2D(
+    gl.FRAMEBUFFER,
+    gl.COLOR_ATTACHMENT0,
+    gl.TEXTURE_2D,
+    imgTex,
+    0,
+  );
+  const px = Math.max(0, Math.min(imgW - 1, Math.floor(x * imgW)));
+  const py = Math.max(0, Math.min(imgH - 1, Math.floor((1 - y) * imgH)));
+  const rgb = readOriginalPixel(px, py);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  gl.deleteFramebuffer(fb);
+  return rgb;
+}
+function autoWhiteBalance() {
+  if (!imgTex || !imgW || !imgH) return [1, 1, 1];
+  const fb = gl.createFramebuffer();
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+  gl.framebufferTexture2D(
+    gl.FRAMEBUFFER,
+    gl.COLOR_ATTACHMENT0,
+    gl.TEXTURE_2D,
+    imgTex,
+    0,
+  );
+  const sum = [0, 0, 0];
+  let count = 0;
+  // Sample a regular grid from the original source; ignore near-black and clipped pixels.
+  for (let gy = 0; gy < 9; gy++)
+    for (let gx = 0; gx < 9; gx++) {
+      const x = Math.min(imgW - 1, Math.floor(((gx + 0.5) / 9) * imgW));
+      const y = Math.min(imgH - 1, Math.floor(((gy + 0.5) / 9) * imgH));
+      const rgb = readOriginalPixel(x, y);
+      const mx = Math.max(...rgb),
+        mn = Math.min(...rgb);
+      if (mx < 0.025 || mx > 0.985 || mn <= 0) continue;
+      const saturation = (mx - mn) / Math.max(mx, 1e-4);
+      if (saturation > 0.88) continue;
+      const linear = rgb.map((v) => Math.pow(Math.max(0, v), 2.2));
+      for (let c = 0; c < 3; c++) sum[c] += linear[c];
+      count++;
+    }
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  gl.deleteFramebuffer(fb);
+  if (!count) return [1, 1, 1];
+  const average = sum.map((v) => Math.pow(v / count, 1 / 2.2));
+  return wbGainsFromRGB(average);
+}
+
 function exportCube(N = 33) {
   // color pass only: no sharpen, effects, depth of field or perspective
   const W = N * N,
@@ -1536,7 +2060,7 @@ function exportCube(N = 33) {
     prog.color,
     tg,
     { uImg: t, uCurve: curveTex, uLut: { t3: lutTex } },
-    colorUniforms(),
+    colorUniforms(false),
   );
   let px;
   if (ext) {
@@ -1570,7 +2094,8 @@ const handle = async ({ data: m }) => {
         antialias: false,
       });
       if (!gl) throw new Error("WebGL2 is not available on this device.");
-      let contextLossReported = false, restoreTimer;
+      let contextLossReported = false,
+        restoreTimer;
       const reportUnrecoverable = () => {
         if (contextLossReported) return;
         contextLossReported = true;
@@ -1597,10 +2122,12 @@ const handle = async ({ data: m }) => {
       gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
       prog = {
         before: program(BEFORE),
+        copy: program(COPY),
         color: program(COLOR),
         blur: program(BLUR),
         nr: program(NR),
         fx: program(FX),
+        lmc: program(LMC_FX),
         extract: program(EXTRACT),
         dof: program(DOF),
         mask: program(MASK),
@@ -1614,7 +2141,17 @@ const handle = async ({ data: m }) => {
       updateCurve();
       blankTex = gl.createTexture();
       gl.bindTexture(gl.TEXTURE_2D, blankTex);
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, 1, 1, 0, gl.RED, gl.UNSIGNED_BYTE, new Uint8Array([0]));
+      gl.texImage2D(
+        gl.TEXTURE_2D,
+        0,
+        gl.R8,
+        1,
+        1,
+        0,
+        gl.RED,
+        gl.UNSIGNED_BYTE,
+        new Uint8Array([0]),
+      );
       texParams(gl.LINEAR);
       lutTex = gl.createTexture();
       setLut(
@@ -1628,20 +2165,34 @@ const handle = async ({ data: m }) => {
     else if (m.type === "imageRaw") setRaw(m);
     else if (m.type === "preview") {
       if (img) preview(m.size || 512);
-      else postMessage({ type: "preview", error: "Open an image before detecting a subject." });
-    }
-    else if (m.type === "depthMap") depthMap();
+      else
+        postMessage({
+          type: "preview",
+          error: "Open an image before detecting a subject.",
+        });
+    } else if (m.type === "aiEraseSource") {
+      const source = aiEraseSource();
+      postMessage(
+        {
+          type: "aiEraseSource",
+          requestId: m.requestId,
+          width: source.width,
+          height: source.height,
+          data: source.data,
+        },
+        [source.data.buffer],
+      );
+    } else if (m.type === "depthMap") depthMap();
     else if (m.type === "hold") {
       holding = m.on;
       if (!holding && S < 1) settle();
-    }
-    else if (m.type === "settings") { PREVIEW_MAX = m.previewMax; HEAVY_MS = m.interval; }
-    else if (m.type === "softProof") {
+    } else if (m.type === "settings") {
+      PREVIEW_MAX = m.previewMax;
+      HEAVY_MS = m.interval;
+    } else if (m.type === "softProof") {
       // preview-only: changing this never touches P (export parameters)
       const enabled = !!m.enabled,
-        profile = Object.hasOwn(PROOF_PROFILES, m.profile)
-          ? m.profile
-          : "srgb";
+        profile = Object.hasOwn(PROOF_PROFILES, m.profile) ? m.profile : "srgb";
       if (enabled !== proofOn || profile !== proofProfile) {
         proofOn = enabled;
         proofProfile = profile;
@@ -1659,8 +2210,7 @@ const handle = async ({ data: m }) => {
         setScale(1);
         request();
       }
-    }
-    else if (m.type === "brushMask") setBrush(m);
+    } else if (m.type === "brushMask") setBrush(m);
     else if (m.type === "reset") {
       for (const k in P) delete P[k];
       Object.assign(P, structuredClone(D));
@@ -1673,7 +2223,14 @@ const handle = async ({ data: m }) => {
       if (m.bitmap) {
         dxTex = gl.createTexture();
         gl.bindTexture(gl.TEXTURE_2D, dxTex);
-        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, m.bitmap);
+        gl.texImage2D(
+          gl.TEXTURE_2D,
+          0,
+          gl.RGBA8,
+          gl.RGBA,
+          gl.UNSIGNED_BYTE,
+          m.bitmap,
+        );
         texParams(gl.LINEAR);
         dxAsp = m.bitmap.width / m.bitmap.height;
         m.bitmap.close();
@@ -1699,10 +2256,15 @@ const handle = async ({ data: m }) => {
       // A snapshot is also the export-queue synchronization point:
       // flush pending edits before returning pixels for the current image.
       if (dirty || (proofOn && !proofRT)) render();
-      // Soft proofing is preview-only: snapshots always come from the
-      // unproofed FX result, never from the proofed display canvas.
+      // Soft proofing is preview-only: snapshots come from the unproofed composite.
       const bitmap = await captureBitmap(m.size);
-      const response = { type: "snapshot", id: m.id, bitmap, fullW: imgW, fullH: imgH };
+      const response = {
+        type: "snapshot",
+        id: m.id,
+        bitmap,
+        fullW: imgW,
+        fullH: imgH,
+      };
       const transfer = [bitmap];
       if (m.before) {
         response.beforeBitmap = await captureBeforeBitmap(m.size);
@@ -1712,9 +2274,14 @@ const handle = async ({ data: m }) => {
     } else if (m.type === "clear") {
       clearTimeout(idleT);
       maskPainting = false;
-      img = null; hasMask = hasSubjectMask = false; imgW = imgH = 0; srcW = srcH = 1; cropCut = [0, 0, 0, 0];
+      img = null;
+      hasMask = hasSubjectMask = false;
+      imgW = imgH = 0;
+      srcW = srcH = 1;
+      cropCut = [0, 0, 0, 0];
       freeProofRT();
-      Object.values(T).forEach(free); T = {};
+      Object.values(T).forEach(free);
+      T = {};
       if (imgTex) gl.deleteTexture(imgTex);
       if (maskTex) gl.deleteTexture(maskTex);
       if (subjectMaskTex) gl.deleteTexture(subjectMaskTex);
@@ -1722,16 +2289,84 @@ const handle = async ({ data: m }) => {
       imgTex = maskTex = subjectMaskTex = brushTex = null;
       if (cv.width !== 1) cv.width = 1;
       if (cv.height !== 1) cv.height = 1;
-      gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
+      gl.clearColor(0, 0, 0, 0);
+      gl.clear(gl.COLOR_BUFFER_BIT);
       postMessage({ type: "cleared" });
     } else if (m.type === "params") {
+      const previousCurves = P.curves;
       Object.assign(P, m.params);
       if (m.params.curves) {
-        P.curves = { ...D.curves, ...m.params.curves };
+        P.curves = mergeCurveState(previousCurves, m.params.curves);
         updateCurve();
       }
       if (img) applyCrop();
       editing();
+    } else if (m.type === "lmcEffects") {
+      const effects = m.effects || {};
+      const params = {};
+      const limits = {
+        saturation: [0, 4, 1],
+        redGain: [0, 4, 1],
+        greenGain: [0, 4, 1],
+        sharpnessA: [0, 4, 1],
+        sharpnessB: [0, 4, 1],
+        sharpnessEdge: [0, 4, 1],
+        lumaNoise: [0, 4, 1],
+        lumaA: [0, 4, 1],
+        lumaB: [0, 4, 1],
+        chromaA: [0, 4, 1],
+        chromaB: [0, 4, 1],
+        cg1: [0, 4, 1],
+        cg2: [0, 4, 1],
+        cg3: [0, 4, 1],
+        cg4: [0, 4, 1],
+        cg5: [0, 4, 1],
+        cg6: [0, 4, 1],
+        cg7: [0, 4, 1],
+        cg8: [0, 4, 1],
+        cg9: [0, 4, 1],
+        cg10: [0, 4, 1],
+        cctSat: [0, 4, 1],
+        cctRed: [0, 4, 1],
+        cctGreen: [0, 4, 1],
+        cctBlue: [0, 4, 1],
+        hue: [-360, 360, 0],
+        hueRed: [-360, 360, 0],
+        hueGreen: [-360, 360, 0],
+        hueBlue: [-360, 360, 0],
+      };
+      for (const [key, [min, max, fallback]] of Object.entries(limits)) {
+        const value = Number(effects.params?.[key]);
+        params[key] = Number.isFinite(value)
+          ? Math.max(min, Math.min(max, value))
+          : fallback;
+      }
+      LMC = {
+        enabled: effects.enabled === true,
+        strength: Math.max(
+          0,
+          Math.min(1, Number.isFinite(Number(effects.strength)) ? Number(effects.strength) : 1),
+        ),
+        params,
+      };
+      request();
+    } else if (m.type === "lmcReset") {
+      LMC = {
+        enabled: false,
+        strength: 1,
+        params: {},
+      };
+      request();
+    } else if (m.type === "autoWhiteBalance") {
+      const gains = autoWhiteBalance();
+      postMessage({ type: "whiteBalanceAuto", gains });
+    } else if (m.type === "pickWhiteBalance") {
+      const rgb = sampleOriginalWhiteBalance(m.x, m.y);
+      postMessage({
+        type: "whiteBalancePicked",
+        rgb,
+        gains: wbGainsFromRGB(rgb),
+      });
     } else if (m.type === "pick") {
       // read the original pixel under (x, y), 0..1 from top-left
       const fb = gl.createFramebuffer(),
@@ -1774,13 +2409,12 @@ const handle = async ({ data: m }) => {
       } catch (err) {
         postMessage({ type: "cubePreview", error: err.message || String(err) });
       }
-    }
-    else if (m.type === "exportImage") {
+    } else if (m.type === "exportImage") {
       setScale(1);
       render();
       let blob;
       if (proofOn) {
-        // exports bypass the soft-proof pass: encode the unproofed FX texture
+        // Exports bypass soft proofing but retain the LMC post-process.
         const bmp = await captureBitmap(0),
           c = new OffscreenCanvas(bmp.width, bmp.height),
           g = c.getContext("2d");
@@ -1798,7 +2432,11 @@ const handle = async ({ data: m }) => {
       postMessage({ type: "image", blob });
     }
   } catch (e) {
-    postMessage({ type: "error", message: e.message || String(e) });
+    postMessage({
+      type: "error",
+      message: e.message || String(e),
+      requestId: m.requestId,
+    });
   }
 };
 self.onmessage = (e) => {
