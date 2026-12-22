@@ -352,12 +352,43 @@ rawPanel.className = 'ts-raw-adjustment';
 rawPanel.open = true;
 rawPanel.hidden = true;
 rawPanel.innerHTML = '<summary><img src="icons/monosource/raw.svg" class="tint details_icon"><span>RAW Adjustment</span></summary>';
+// ISO and Shutter Speed work in thirds of a stop (the camera's own steps). Moving right brightens, like Exposure.
+// The readout shows the real value when the file carries it (EXIF / LibRaw), otherwise the change in EV.
+const shot = { iso: 0, shutter: 0 };
+const ISO_STEPS = [50, 64, 80, 100, 125, 160, 200, 250, 320, 400, 500, 640, 800, 1000, 1250, 1600, 2000, 2500, 3200, 4000, 5000, 6400, 8000, 10000, 12800, 16000, 20000, 25600, 32000, 40000, 51200, 64000, 80000, 102400];
+const SHUTTER_STEPS = [1/8000, 1/6400, 1/5000, 1/4000, 1/3200, 1/2500, 1/2000, 1/1600, 1/1250, 1/1000, 1/800, 1/640, 1/500, 1/400, 1/320, 1/250, 1/200, 1/160, 1/125, 1/100, 1/80, 1/60, 1/50, 1/40, 1/30, 1/25, 1/20, 1/15, 1/13, 1/10, 1/8, 1/6, 1/5, 1/4, .3, .4, .5, .6, .8, 1, 1.3, 1.6, 2, 2.5, 3.2, 4, 5, 6, 8, 10, 13, 15, 20, 25, 30];
+const nearest = (steps, v) => steps.reduce((a, b) => Math.abs(Math.log(b / v)) < Math.abs(Math.log(a / v)) ? b : a);
+const evText = stops => `${stops > 0 ? '+' : ''}${stops.toFixed(1)} EV`;
+const readouts = {
+  rawIsoComp: stops => shot.iso ? `ISO ${nearest(ISO_STEPS, shot.iso * 2 ** stops)}` : evText(stops),
+  rawShutterComp: stops => {
+    if (!shot.shutter) return evText(stops);
+    const s = nearest(SHUTTER_STEPS, shot.shutter * 2 ** stops);
+    return s < .3 ? `1/${Math.round(1 / s)} s` : `${s} s`;
+  },
+};
+const stepRows = [];
+function stepRow(key, label) {
+  const row = document.createElement('label'); row.className = 'row';
+  row.innerHTML = `<span>${label}</span><input type="range" min="-12" max="12" step="1" value="0" data-layout="${label.replace(/\s+/g, '_')}"><input class="num" type="text" readonly tabindex="-1">`;
+  const range = row.querySelector('input'), out = row.querySelector('.num');
+  const show = () => { out.value = readouts[key](+range.value / 3); };
+  range.oninput = () => { show(); send({ [key]: +range.value / 3 }); };
+  range.ondblclick = () => { range.value = 0; range.oninput(); };   // double-click resets
+  controls[key] = { set: v => { range.value = Math.round((v || 0) * 3); show(); }, def: 0 };
+  stepRows.push(show); show();
+  return row;
+}
+window.setShotInfo = ({ iso, shutter } = {}) => { shot.iso = +iso > 0 ? +iso : 0; shot.shutter = +shutter > 0 ? +shutter : 0; stepRows.forEach(show => show()); };
 for (const [key, label, min, max, def] of [
   ['rawExposureComp', 'Exposure', -5, 5, 0],
+  ['rawIsoComp', 'ISO'],
+  ['rawShutterComp', 'Shutter Speed'],
   ['rawHighlightsComp', 'Highlights', -2, 2, 0],
   ['rawShadowComp', 'Shadow Fix', -2, 2, 0],
   ['rawGrayReducer', 'Gray Reducer', 0, 1, 0],
 ]) {
+  if (key in readouts) { rawPanel.append(stepRow(key, label)); continue; }
   const row = slider(label, min, max, def, value => send({ [key]: value }));
   controls[key] = { set: row.set, def };
   rawPanel.append(row);
@@ -673,7 +704,7 @@ worker.addEventListener('message', ({ data: m }) => {
 async function loadImageFile(f) {
   window.lastFile = f;
   const { isRaw, loadRaw } = await import('./truescene-raw.js');
-  if (isRaw(f.name)) { try { await loadRaw(f, worker); } catch (err) { console.error('RAW decode failed:', err); return false; } }
+  if (isRaw(f.name)) { try { const meta = await loadRaw(f, worker); window.setShotInfo?.({ iso: meta?.iso_speed ?? meta?.isoSpeed ?? meta?.iso, shutter: meta?.shutter ?? meta?.exposure_time ?? meta?.shutterSpeed }); } catch (err) { console.error('RAW decode failed:', err); return false; } }
   else { const bitmap = await createImageBitmap(f); worker.postMessage({ type: 'image', bitmap }, [bitmap]); }
   detect(imageGeneration); return true;
 }
@@ -1458,6 +1489,7 @@ window.addEventListener('truescene:proof-change', async () => {
 
 // Menu commands, settings, export dialog and monitors
 (await import('./truescene-app.js')).start(worker);
+(await import('./truescene-fps.js')).start({ worker });
 (await import('./truescene-hdr.js')).start();
 (await import('./truescene-proof.js')).start(worker);
 (await import('./truescene-extras.js')).start({ state });

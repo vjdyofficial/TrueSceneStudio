@@ -9,6 +9,7 @@ const S = {
   theme: "system",
   navigator: true,
   scopes: true,
+  fps: false, // FPS counter, off by default
   cie: "auto",
   info: true,
   rgb: true,
@@ -144,8 +145,20 @@ export function start(worker) {
     const input = files?.target?.files || files;
     let hasImage = false;
     for (let file of input || []) {
-      let filePath =
-        typeof file === "string" ? file : file?.fullPath || file?.path || "";
+      let filePath = typeof file === "string" ? file : "";
+      if (!filePath && file) {
+        try {
+          const electron = window.require("electron");
+          filePath =
+            file.fullPath ||
+            electron.webUtils?.getPathForFile(file) ||
+            file.path ||
+            "";
+        } catch (error) {
+          queueStatus = `Could not resolve image path: ${error.message}`;
+          console.error("Could not resolve export-queue image path:", error);
+        }
+      }
       if (filePath) {
         try {
           const fs = window.require("fs"),
@@ -349,7 +362,7 @@ export function start(worker) {
       ${check("preservePerspective", "Apply Preset without overwriting Perspective")}</section>
 
     <section data-s="monitors"><h3>Monitors</h3>
-      ${check("info", "Photo properties")}${check("rgb", "RGB bars")}${check("cmyk", "CMYK bars")}${check("scopes", "Histogram and color scopes")}${pick(
+      ${check("info", "Photo properties")}${check("rgb", "RGB bars")}${check("cmyk", "CMYK bars")}${check("scopes", "Histogram and color scopes")}${check("fps", "FPS counter")}${pick(
         "cie",
         "CIE chart color space",
         [
@@ -443,6 +456,7 @@ export function start(worker) {
     exports.o.maskModel = S.maskModel;
     $("nav").style.display = S.navigator ? "" : "none";
     $("scopes").style.display = S.scopes ? "" : "none";
+    window.setFpsCounter?.(S.fps);
     $("mProps").hidden = !S.info;
     $("mRgb").hidden = !S.rgb;
     $("mCmyk").hidden = !S.cmyk;
@@ -800,6 +814,7 @@ async function camera(f) {
   read(base + u32(base + 4));
   if (t[0x8769]) read(base + t[0x8769]);
   const s = t[0x829a];
+  window.setShotInfo?.({ iso: t[0x8827], shutter: s });
   return (
     [
       [t[0x10f], t[0x110]].filter(Boolean).join(" "),

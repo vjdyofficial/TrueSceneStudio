@@ -77,6 +77,14 @@
       overflow-y: auto;
       overscroll-behavior: contain;
       padding: 2px;
+      scrollbar-color: var(--text) transparent;
+      scrollbar-width: thin;
+    }
+    .preset-list::-webkit-scrollbar,
+    #lutMgrList::-webkit-scrollbar,
+    .preset-list::-webkit-scrollbar-track,
+    #lutMgrList::-webkit-scrollbar-track {
+      background: transparent;
     }
     .preset-item {
       display: flex;
@@ -107,14 +115,15 @@
       align-items: center;
       gap: 12px;
       min-width: 0;
+      margin: 0;
       padding: 6px 8px;
       border: 1px solid var(--line);
       border-radius: 8px;
       background: var(--bg);
     }
     .lut-library-preview {
-      width: 48px;
-      height: 48px;
+      width: 64px;
+      height: 64px;
       object-fit: cover;
       border-radius: 4px;
       background: var(--panel);
@@ -132,7 +141,6 @@
 </head>
 <body>
   <main>
-    <h1>Preset Manager</h1>
     <div class="preset-tabs" role="tablist" aria-label="Preset library">
       <button type="button" class="tab active" id="presetTab" role="tab" aria-selected="true" aria-controls="presetTabPanel">PRESETS</button>
       <button type="button" class="tab" id="lutTab" role="tab" aria-selected="false" aria-controls="lutTabPanel" tabindex="-1">LUTS</button>

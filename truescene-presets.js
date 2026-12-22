@@ -1442,7 +1442,6 @@ export function start({ state, send, loaders, box, parseCube }) {
       lmcLens.value = record.lensSuffix;
       lmcStrength.value = String(strength);
       lmcStrengthOutput.value = `${Math.round(strength * 100)}%`;
-      updateLmcStatus();
       window.onEdit?.();
       render();
       refreshPresetPanel();
@@ -1451,39 +1450,11 @@ export function start({ state, send, loaders, box, parseCube }) {
     }
   };
 
-  // ---- Right-side LMC Preset category ----
-
-  const lmcPanel = document.createElement("details");
-  lmcPanel.className = "ts-preset-panel ts-lmc-panel";
-
-  lmcPanel.innerHTML = `
-  <summary>
-    <img src="icons/monosource/lmc.svg" class="tint details_icon">
-    <span>GCAM LMC</span>
-  </summary>
-
-  <div class="lmc-preset-content">
-    <button type="button" class="lmc-open-tab">
-      Open Advanced Parameters
-    </button>
-
-    <small class="lmc-status">Import and edit LibPatcher configs in the GCAM LMC tab.</small>
-  </div>
-`;
-
-  box.Color.parentNode.after(lmcPanel);
-  const lmcStatus = lmcPanel.querySelector(".lmc-status");
 
   let lmcLoadedName = localStorage.getItem(LMC_LUT_KEY) || "";
   let lmcPresetId =
     Object.values(saved).find((preset) => isLmcPreset(preset) && preset.lutName === lmcLoadedName)?.id || "";
   let lmcLastAudit = [];
-
-  const updateLmcStatus = () => {
-    lmcStatus.textContent = lmcLoadedName
-      ? `Legacy LUT loaded: ${lmcLoadedName.replace(/\.cube$/i, "")}`
-      : "Import and edit LibPatcher configs in the GCAM LMC tab.";
-  };
 
   // ---- Dedicated LibPatcher workspace (#libpatcher) ----
 
@@ -1503,7 +1474,7 @@ export function start({ state, send, loaders, box, parseCube }) {
     <button type="button" class="transparent_button lmc-close" aria-label="Close LibPatcher">
       <img src="icons/monosource/arrow_back.svg" class="tint">
     </button>
-    <h3>GCAM LMC Parameters</h3>
+    <h3>Parameters</h3>
   </div>
 
   <div class="lmc-workspace">
@@ -1573,8 +1544,8 @@ export function start({ state, send, loaders, box, parseCube }) {
     tabs.setAttribute("role", "tablist");
     tabs.setAttribute("aria-label", "Right panel");
     for (const [id, label, tab, iconName, panel] of [
-      ["truescene", "TrueScene", "properties", "image.svg", defaultBench],
-      ["gcam-lmc", "GCam LMC", "gcam-lmc", "gcam.svg", lmcWorkspace],
+      ["truescene", "TrueScene", "properties", "icons/monosource/truescene.svg", defaultBench],
+      ["gcam-lmc", "GCam LMC", "gcam-lmc", "icons/monosource/lmc.svg", lmcWorkspace],
     ]) {
       const button = document.createElement("button");
       button.type = "button";
@@ -1586,8 +1557,8 @@ export function start({ state, send, loaders, box, parseCube }) {
       button.dataset.panelTab = tab;
       button.id = `right-panel-${id}-${index}`;
       const icon = document.createElement("img");
-      icon.src = `icons/monosource/${iconName}`;
-      icon.className = "tint";
+      icon.src = iconName;
+      icon.className = "tint"; // the logo keeps its own colors
       icon.alt = "";
       const text = document.createElement("span");
       text.textContent = label;
@@ -1626,7 +1597,6 @@ export function start({ state, send, loaders, box, parseCube }) {
   };
 
   setRightPanel("properties");
-  lmcPanel.querySelector(".lmc-open-tab").onclick = openLmcWorkspace;
   lmcWorkspace.querySelector(".lmc-close").onclick = closeLmcWorkspace;
 
   // ---- LibPatcher audit renderer ----
@@ -1800,8 +1770,6 @@ export function start({ state, send, loaders, box, parseCube }) {
       localStorage.removeItem(LMC_LUT_KEY);
 
       lmcExport.disabled = true;
-
-      updateLmcStatus();
       window.refreshLuts?.();
       render();
 
@@ -1811,7 +1779,6 @@ export function start({ state, send, loaders, box, parseCube }) {
     }
   };
 
-  updateLmcStatus();
   lmcExport.disabled = !lmcLoadedName;
 
   const hydrateLmcPresets = async () => {
@@ -1850,7 +1817,6 @@ export function start({ state, send, loaders, box, parseCube }) {
       lmcStrength.value = String(active[1].strength);
       lmcStrengthOutput.value = `${Math.round(active[1].strength * 100)}%`;
       lmcExport.disabled = false;
-      updateLmcStatus();
     }
     render();
     refreshPresetPanel();

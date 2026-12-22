@@ -19,14 +19,29 @@ function switchTab(tab) {
   }
 }
 
-function iconButton(icon, title, action, payload) {
+function iconButton(icon, title, action, payload, confirmation) {
   const button = document.createElement("button");
   button.type = "button";
   button.className = "icon_button";
   button.title = title;
   button.setAttribute("aria-label", title);
   button.innerHTML = `<img src="icons/monosource/${icon}.svg" class="tint" alt="">`;
-  button.onclick = () => command(action, payload);
+  button.onclick = async () => {
+    if (confirmation) {
+      try {
+        const confirmed = await ipcRenderer.invoke(
+          "truescene:confirm",
+          confirmation,
+        );
+        if (!confirmed) return;
+      } catch (error) {
+        console.error(`Could not confirm ${action}:`, error);
+        window.alert(`Could not confirm ${action}: ${error.message}`);
+        return;
+      }
+    }
+    command(action, payload);
+  };
   return button;
 }
 
@@ -52,11 +67,37 @@ function render() {
       name.onchange = () =>
         command("rename", { name: preset.name, newName: name.value });
       row.append(preview, name);
-      row.append(iconButton("check", `Apply ${preset.name}`, "apply", { name: preset.name }));
       row.append(iconButton("save_as", `Save ${preset.name} as a file`, "save", { name: preset.name }));
       if (!preset.isLmc)
-        row.append(iconButton("refresh", `Update ${preset.name}`, "refresh", { name: preset.name }));
-      row.append(iconButton("delete", `Delete ${preset.name}`, "delete", { name: preset.name }));
+        row.append(
+          iconButton(
+            "refresh",
+            `Update ${preset.name}`,
+            "refresh",
+            { name: preset.name },
+            {
+              title: "Update Preset",
+              message: `Replace "${preset.name}" with the current adjustments?`,
+              confirmLabel: "Update",
+              cancelLabel: "Cancel",
+            },
+          ),
+        );
+      row.append(
+        iconButton(
+          "delete",
+          `Delete ${preset.name}`,
+          "delete",
+          { name: preset.name },
+          {
+            type: "warning",
+            title: "Delete Preset",
+            message: `Permanently delete "${preset.name}"?`,
+            confirmLabel: "Delete",
+            cancelLabel: "Cancel",
+          },
+        ),
+      );
       presetList.append(row);
     }
   }

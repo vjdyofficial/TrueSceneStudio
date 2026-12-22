@@ -1,5 +1,8 @@
-const { ipcRenderer } = require("electron");
+const { ipcRenderer, webUtils } = require("electron");
 const { pathToFileURL } = require("url");
+const sharp = require("sharp");
+const fs = require("fs");
+
 const $ = (id) => document.getElementById(id);
 let queueState = {
   items: [],
@@ -16,8 +19,10 @@ function command(name, payload = {}) {
 }
 
 function render() {
-  const { items, dir, running, progress, status, adjustment, presets } = queueState;
-  $("queueCount").textContent = `${items.length} image${items.length === 1 ? "" : "s"}`;
+  const { items, dir, running, progress, status, adjustment, presets } =
+    queueState;
+  $("queueCount").textContent =
+    `${items.length} image${items.length === 1 ? "" : "s"}`;
   $("queuePath").textContent = dir || "Choose destination folder";
   $("queuePath").title = dir || "";
   $("queueProgress").value = progress;
@@ -25,7 +30,8 @@ function render() {
   $("queueStatus").textContent = status;
   $("queueClear").disabled = running;
   $("queueStop").disabled = !running;
-  $("queueStart").disabled = running || !items.some((item) => item.status !== "Done");
+  $("queueStart").disabled =
+    running || !items.some((item) => item.status !== "Done");
   $("queueAdjustment").disabled = running;
 
   const select = $("queueAdjustment");
@@ -50,7 +56,10 @@ function render() {
   }
   list.querySelector(".empty")?.remove();
   const existing = new Map(
-    [...list.querySelectorAll(".queue-item")].map((row) => [row.dataset.key, row]),
+    [...list.querySelectorAll(".queue-item")].map((row) => [
+      row.dataset.key,
+      row,
+    ]),
   );
   items.forEach((item, index) => {
     const key = item.id || item.path || item.name;
@@ -62,15 +71,32 @@ function render() {
       row.dataset.key = key;
       const fallback = document.createElement("div");
       fallback.className = "thumb-fallback";
-      fallback.textContent = (item.name.split(".").pop() || "IMG").toUpperCase();
+      fallback.textContent = (
+        item.name.split(".").pop() || "IMG"
+      ).toUpperCase();
       if (item.path) {
         const image = document.createElement("img");
         image.className = "thumb";
         image.alt = "";
         image.loading = "lazy";
-        image.src = pathToFileURL(item.path).href;
-        image.onerror = () => image.replaceWith(fallback);
+        image.decoding = "async";
+        image.fetchPriority = "low";
+
         row.append(image);
+
+        sharp(item.path)
+          .resize({
+            width: 300,
+            withoutEnlargement: true,
+          })
+          .jpeg({ quality: 85 })
+          .toBuffer()
+          .then((buffer) => {
+            image.src = `data:image/jpeg;base64,${buffer.toString("base64")}`;
+          })
+          .catch(() => {
+            image.replaceWith(fallback);
+          });
       } else {
         row.append(fallback);
       }
@@ -91,7 +117,8 @@ function render() {
         remove = document.createElement("button");
         remove.type = "button";
         remove.className = "icon_button remove";
-        remove.innerHTML = '<img src="icons/monosource/close.svg" class="tint" alt="">';
+        remove.innerHTML =
+          '<img src="icons/monosource/close.svg" class="tint" alt="">';
         row.append(remove);
       }
       remove.title = `Remove ${item.name}`;
@@ -108,8 +135,19 @@ function render() {
 
 $("queueAdd").onclick = () => $("queueFiles").click();
 $("queueFiles").onchange = (event) => {
-  const paths = [...event.target.files].map((file) => file.path).filter(Boolean);
+  const paths = [...event.target.files]
+    .map((file) => {
+      try {
+        return webUtils.getPathForFile(file);
+      } catch (error) {
+        console.error(`Could not resolve path for ${file.name}:`, error);
+        queueState.status = `Could not add ${file.name}: ${error.message}`;
+        return "";
+      }
+    })
+    .filter(Boolean);
   if (paths.length) command("add", { paths });
+  else render();
   event.target.value = "";
 };
 $("queueClear").onclick = () => command("clear");

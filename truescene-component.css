@@ -7,11 +7,16 @@
   --accent: #3d6f8f;
   --tint: invert(0.5) brightness(0);
   --tintactive: invert(0.5) brightness(2);
+  --tintcolor: brightness(0) saturate(100%) invert(40%) sepia(49%) saturate(457%) hue-rotate(160deg) brightness(89%) contrast(92%);
   --bgfrost: color-mix(in srgb, var(--bg) 87%, transparent);
   --dropdown: url("./images/mns-system/mns-dropdown-light.svg");
 
   .tint {
     filter: var(--tint);
+  }
+
+  .tintcolor {
+    filter: var(--tintcolor);
   }
 
   color-scheme: light;
@@ -27,12 +32,9 @@
     --accent: #7fb0cf;
     --tint: invert(0.5) brightness(2);
     --tintactive: invert(0.5) brightness(0);
+    --tintcolor: brightness(0) saturate(100%) invert(68%) sepia(29%) saturate(448%) hue-rotate(160deg) brightness(95%) contrast(86%);
     --bgfrost: color-mix(in srgb, var(--bg) 93%, transparent);
     --dropdown: url("./images/mns-system/mns-dropdown-dark.svg");
-
-    .tint {
-      filter: var(--tint);
-    }
 
     color-scheme: dark;
   }
@@ -173,20 +175,28 @@ body:after {
 }
 
 .right-panel-tabs [role="tab"] > img {
-  width: 17px;
-  height: 17px;
+  width: 24px;
+  height: 24px;
   flex: 0 0 auto;
 }
 
 .right-panel-tabs [role="tab"] > span {
   overflow: hidden;
   text-overflow: ellipsis;
+  line-height: 1em;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  font-weight: bold;
 }
 
 .right-panel-tabs [role="tab"][aria-selected="true"] {
   border-color: var(--accent);
   background: color-mix(in srgb, var(--accent) 16%, transparent);
   color: var(--accent);
+}
+
+.right-panel-tabs [role="tab"][aria-selected="true"] > img {
+  filter: var(--tintcolor);
 }
 
 #leftside {
@@ -427,6 +437,7 @@ input[type="number"] {
   text-align: right;
   background: transparent;
   border: 1px solid transparent;
+  padding: 2px !important;
   border-radius: 3px;
   color: var(--text);
   font-family: "Inconsolata", monospace;
@@ -2158,3 +2169,22 @@ label {
   opacity: 0.6;
   font-size: 0.9em;
 }
+
+
+/* FPS counter (Settings > Monitors) */
+#fpsCounter {
+  position: fixed;
+  z-index: 50;
+  padding: 3px 8px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.62);
+  color: #9dff9d;
+  font: 12px/1.4 ui-monospace, Consolas, monospace;
+  white-space: nowrap;
+  pointer-events: none;
+  user-select: none;
+}
+#fpsCounter[hidden] { display: none; }
+
+/* RAW Adjustment: ISO / Shutter Speed read-outs */
+.ts-raw-adjustment .num[readonly] { cursor: default; text-align: right; }

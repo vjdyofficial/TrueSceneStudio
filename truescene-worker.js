@@ -34,6 +34,8 @@ let S = 1, // working scale (1 = full quality)
   MASK_PREVIEW_MAX = 800; // longest side while brush painting
 const D = {
   exposure: 0,
+  rawIsoComp: 0,
+  rawShutterComp: 0,
   rawGrayReducer: 0,
   contrast: 0,
   highlights: 0,
@@ -1219,7 +1221,8 @@ function colorUniforms(includeRaw = true) {
     uBlend: P.gBlend,
     uBal: P.gBal,
     uCurveMode: ({ rgb: 0, cmyk: 1, lab: 2 })[P.curves?.mode] ?? 0,
-    uRawExp: includeRaw ? P.rawExposureComp || 0 : 0,
+    // ISO and shutter speed are changes in stops, so they add to the exposure compensation
+    uRawExp: includeRaw ? (P.rawExposureComp || 0) + (P.rawIsoComp || 0) + (P.rawShutterComp || 0) : 0,
     uRawHi: includeRaw ? P.rawHighlightsComp || 0 : 0,
     uRawSh: includeRaw ? P.rawShadowComp || 0 : 0,
     uRawGray: includeRaw ? P.rawGrayReducer || 0 : 0,
