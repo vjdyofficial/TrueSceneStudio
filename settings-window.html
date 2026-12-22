@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Settings</title>
+  <link rel="stylesheet" href="fonts.css">
+  <link rel="stylesheet" href="styles-dark.css">
+  <link rel="stylesheet" href="styles-light.css">
+  <link rel="stylesheet" href="truescene-component.css">
+  <link rel="stylesheet" href="material-controls.css">
+  <style>
+    body {
+      display: block;
+      height: 100vh;
+      min-height: 0;
+      padding: 12px;
+      overflow: auto;
+      background: var(--bg);
+      color: var(--text);
+      font: 13px/1.4 "Roboto", system-ui, sans-serif;
+      border-top: 0;
+    }
+    main { width: 100%; margin: 0 auto; height: 100%; min-height: 0; overflow: hidden; overflow-y: auto; }
+    h1 { margin: 0; font-size: 18px; font-weight: 600; }
+    .settings-head { margin: 0 0 12px; }
+    .settings-head p { margin: 4px 0 0; color: var(--muted); }
+    .settings-group {
+      display: grid;
+      gap: 8px;
+      margin: 10px 0;
+      padding: 10px 12px 12px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      scroll-margin-top: 12px;
+    }
+    .settings-group h2 {
+      margin: 0 0 4px;
+      color: var(--accent);
+      font-size: 12px;
+      font-weight: 600;
+      letter-spacing: .05em;
+      text-transform: uppercase;
+    }
+    .setting-row {
+      display: grid;
+      grid-template-columns: minmax(200px, 1fr) minmax(180px, 260px);
+      align-items: center;
+      gap: 12px;
+      min-height: 34px;
+    }
+    .setting-row > span { color: var(--muted); }
+    .setting-row select { width: 100%; }
+    .setting-row .switch { justify-self: end; }
+    .factory-reset {
+      border-color: color-mix(in srgb, #d94b70 58%, var(--line));
+    }
+    .factory-reset p { margin: 0 0 4px; color: var(--muted); }
+    #factoryResetButton {
+      justify-self: start;
+      border-color: #d94b70;
+      color: #e56b89;
+    }
+    #settingsStatus {
+      min-height: 18px;
+      color: var(--muted);
+    }
+    @media (max-width: 560px) {
+      body { padding: 10px; }
+      .setting-row { grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <section class="settings-group" data-s="preview">
+      <h2>Preview</h2>
+      <label class="setting-row"><span>Render size while editing</span>
+        <select data-k="previewMax">
+          <option value="512">512 px</option><option value="800">800 px</option>
+          <option value="1000">1000 px</option><option value="1600">1600 px</option>
+          <option value="2400">2400 px</option><option value="100000">Full</option>
+        </select>
+      </label>
+      <label class="setting-row"><span>Full-size blur render interval</span>
+        <select data-k="interval">
+          <option value="100">100 ms</option><option value="250">250 ms</option>
+          <option value="500">500 ms</option><option value="1000">1 second</option>
+        </select>
+      </label>
+      <label class="setting-row"><span>Masking model</span><select data-k="maskModel"></select></label>
+      <label class="setting-row"><span>Image rendering style</span>
+        <select data-k="imageRendering">
+          <option value="auto">Auto</option><option value="smooth">Smooth</option>
+          <option value="high-quality">High quality</option><option value="pixelated">Pixelated</option>
+          <option value="crisp-edges">Crisp edges</option>
+        </select>
+      </label>
+      <label class="setting-row"><span>App theme</span>
+        <select data-k="theme">
+          <option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option>
+        </select>
+      </label>
+      <label class="setting-row"><span>Zoom navigator</span><input class="switch" type="checkbox" data-k="navigator"></label>
+    </section>
+    <section class="settings-group" data-s="presets">
+      <h2>Presets</h2>
+      <label class="setting-row"><span>Apply Preset without overwriting Perspective</span>
+        <input class="switch" type="checkbox" data-k="preservePerspective">
+      </label>
+    </section>
+    <section class="settings-group" data-s="monitors">
+      <h2>Monitors</h2>
+      <label class="setting-row"><span>Photo properties</span><input class="switch" type="checkbox" data-k="info"></label>
+      <label class="setting-row"><span>RGB bars</span><input class="switch" type="checkbox" data-k="rgb"></label>
+      <label class="setting-row"><span>CMYK bars</span><input class="switch" type="checkbox" data-k="cmyk"></label>
+      <label class="setting-row"><span>Histogram and color scopes</span><input class="switch" type="checkbox" data-k="scopes"></label>
+      <label class="setting-row"><span>CIE chart color space</span>
+        <select data-k="cie">
+          <option value="auto">Auto (follows proof)</option><option value="srgb">sRGB</option>
+          <option value="adobe">Adobe RGB</option><option value="p3">Display P3</option>
+          <option value="prophoto">ProPhoto RGB</option>
+        </select>
+      </label>
+    </section>
+    <section class="settings-group factory-reset">
+      <h2>Factory Reset</h2>
+      <p>Erase app data, including saved settings, presets, masks, and other data in AppData. Original photos and the application will not be deleted.</p>
+      <button id="factoryResetButton" type="button">Factory Reset…</button>
+    </section>
+    <div id="settingsStatus" role="status" aria-live="polite"></div>
+  </main>
+  <script src="settings-window.js"></script>
+</body>
+</html>

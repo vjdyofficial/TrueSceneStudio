@@ -1,0 +1,270 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Export Queue</title>
+  <link rel="stylesheet" href="fonts.css">
+  <link rel="stylesheet" href="styles-dark.css">
+  <link rel="stylesheet" href="styles-light.css">
+  <link rel="stylesheet" href="truescene-component.css">
+  <link rel="stylesheet" href="material-controls.css">
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      display: block;
+      margin: 0;
+      height: 100vh;
+      min-height: 0;
+      overflow: hidden;
+      background: var(--bg);
+      color: var(--text);
+      font: 13px/1.4 "Roboto", system-ui, sans-serif;
+      border-top: 0;
+    }
+    main {
+      display: flex;
+      flex-direction: column;
+      width: 100%;
+      height: calc(100vh);
+      min-height: 360px;
+      margin: 0 auto;
+    }
+    .toolbar, .footer {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .toolbar {
+      flex: 0 0 58px;
+      min-width: 0;
+      padding: 8px 12px;
+      border-bottom: 1px solid var(--line);
+    }
+    .adjustments {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      min-width: 0;
+    }
+    .adjustments label, .destination label {
+      flex: 0 0 auto;
+    }
+    #queueAdjustment {
+      width: 140px;
+      min-width: 100px;
+    }
+    .toolbar-info {
+      display: flex;
+      justify-content: center;
+      gap: 10px;
+      min-width: 0;
+      overflow: hidden;
+      color: var(--muted);
+      white-space: nowrap;
+    }
+    #queueStatus {
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .toolbar-actions, .export-actions {
+      display: flex;
+      flex: 0 0 auto;
+      align-items: center;
+      gap: 8px;
+    }
+    .toolbar-actions .icon_button, .export-actions .icon_button {
+      width: 36px;
+      min-width: 36px;
+      height: 36px;
+      padding: 6px;
+    }
+    .toolbar-actions img, .export-actions img {
+      width: 18px;
+      height: 18px;
+    }
+    .queue-workspace {
+      position: relative;
+      display: flex;
+      flex: 1 1 auto;
+      min-height: 0;
+    }
+    .queue-list {
+      display: grid;
+      flex: 1 1 auto;
+      grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+      align-content: start;
+      gap: 10px;
+      min-width: 0;
+      min-height: 0;
+      overflow: auto;
+      padding: 10px;
+    }
+    .queue-list.is-empty {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .empty {
+      display: grid;
+      place-items: center;
+      grid-column: 1 / -1;
+      color: var(--muted);
+    }
+    .queue-item {
+      position: relative;
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      grid-template-rows: auto auto;
+      gap: 6px 8px;
+      min-width: 0;
+      padding: 8px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: color-mix(in srgb, var(--panel) 94%, var(--text) 6%);
+    }
+    .thumb, .thumb-fallback {
+      grid-column: 1 / -1;
+      width: 100%;
+      aspect-ratio: 4 / 3;
+      object-fit: cover;
+      border-radius: 4px;
+      background: var(--bg);
+    }
+    .thumb-fallback {
+      display: grid;
+      place-items: center;
+      color: var(--muted);
+      font-size: 12px;
+    }
+    .file-name {
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .file-state {
+      grid-column: 1 / -1;
+      color: var(--muted);
+      font-size: 11px;
+    }
+    .remove {
+      position: absolute;
+      top: 12px;
+      right: 12px;
+      z-index: 1;
+      background: color-mix(in srgb, var(--panel) 88%, transparent);
+    }
+    .queue-progress {
+      position: absolute;
+      right: 0;
+      bottom: 0;
+      left: 0;
+      width: 100%;
+      height: 4px;
+      border: 0;
+      border-radius: 0;
+      accent-color: var(--accent);
+    }
+    .footer {
+      flex: 0 0 58px;
+      min-width: 0;
+      padding: 8px 12px;
+      border-top: 1px solid var(--line);
+    }
+    .destination {
+      display: flex;
+      flex: 1 1 auto;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+    .path {
+      flex: 1 1 auto;
+      min-width: 0;
+      padding: 6px 8px;
+      border: 1px solid var(--line);
+      border-radius: 4px;
+      background: var(--bg);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .destination button { flex: 0 0 auto; }
+    #queueStop:disabled, .toolbar-actions button:disabled {
+      opacity: .38;
+      cursor: default;
+    }
+    #queueStart {
+      border-color: transparent;
+      background: var(--accent);
+      color: var(--panel);
+    }
+    #queueStart img { filter: var(--tintactive); }
+    #queueStart:disabled { opacity: .38; cursor: default; }
+    @media (max-width: 640px) {
+      body { padding: 8px; }
+      main { height: calc(100vh); }
+      .toolbar, .footer { padding-right: 8px; padding-left: 8px; }
+      .toolbar { flex-wrap: wrap; height: auto; min-height: 58px; }
+      .adjustments { gap: 6px; }
+      .adjustments label, .destination label { font-size: 11px; }
+      #queueAdjustment { width: 110px; }
+      .toolbar-info { display: none; }
+      .queue-list { grid-template-columns: repeat(auto-fill, minmax(145px, 1fr)); }
+      .destination { gap: 5px; }
+      .destination button { padding: 6px; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <header class="toolbar">
+      <div class="adjustments">
+      <label for="queueAdjustment">Adjustments</label>
+      <select id="queueAdjustment">
+        <option value="saved">Own Edits</option>
+        <option value="none">None (original)</option>
+      </select>
+      </div>
+      <input id="queueFiles" type="file" multiple hidden
+        accept="image/*,.dng,.nef,.nrw,.cr2,.cr3,.crw,.arw,.raf,.orf,.rw2,.pef,.srw,.raw,.rwl,.3fr,.iiq">
+      <div class="toolbar-info">
+        <span id="queueCount">0 images</span>
+        <span id="queueStatus" aria-live="polite">Ready</span>
+      </div>
+      <div class="toolbar-actions">
+        <button id="queueAdd" class="icon_button" type="button" aria-label="Add images" title="Add images">
+          <img src="icons/monosource/add.svg" class="tint" alt="">
+        </button>
+        <button id="queueClear" class="icon_button" type="button" aria-label="Clear queue" title="Clear queue">
+          <img src="icons/monosource/delete.svg" class="tint" alt="">
+        </button>
+      </div>
+    </header>
+    <section class="queue-workspace">
+      <section id="queueList" class="queue-list is-empty" aria-label="Queued image previews" aria-live="polite">
+        <div class="empty">No images queued.</div>
+      </section>
+      <progress id="queueProgress" class="queue-progress" value="0" max="100" hidden></progress>
+    </section>
+    <footer class="footer">
+      <div class="destination">
+        <label for="queuePath">Save to</label>
+        <div id="queuePath" class="path">Choose destination folder</div>
+        <button id="queueBrowse" type="button">Browse</button>
+      </div>
+      <div class="export-actions">
+        <button id="queueStart" class="icon_button" type="button" aria-label="Start export" title="Start export">
+          <img src="icons/monosource/download.svg" class="tint" alt="">
+        </button>
+        <button id="queueStop" class="icon_button" type="button" aria-label="Stop export" title="Stop export" disabled>
+          <img src="icons/monosource/stop_circle.svg" class="tint" alt="">
+        </button>
+      </div>
+    </footer>
+  </main>
+  <script src="export-queue.js"></script>
+</body>
+</html>

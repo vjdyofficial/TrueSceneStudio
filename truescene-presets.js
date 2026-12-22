@@ -326,11 +326,12 @@ export function start({ state, send, loaders, box, parseCube }) {
         window.notify?.("app", "error", `Cannot read preset: ${err.message}`);
       }
     });
-  const button = (text, fn) => {
+  const button = (text, fn, action) => {
     const b = document.createElement("button");
     b.type = "button";
     b.className = "icon_button";
     b.innerHTML = `<img src="icons/monosource/${text}.svg" class="tint">`;
+    if (action) b.dataset.action = action;
     b.onclick = fn;
     return b;
   };
@@ -340,6 +341,7 @@ export function start({ state, send, loaders, box, parseCube }) {
     const rows = entries.map(([n, params]) => {
       const row = document.createElement("div");
       row.className = "preset-item";
+      row.dataset.presetName = n;
       const preview = document.createElement("img");
       preview.className = "preset-preview";
       // Keep the fixed source image as a placeholder, then replace it with
@@ -347,26 +349,27 @@ export function start({ state, send, loaders, box, parseCube }) {
       preview.src = presetPreviewSrc;
       preview.alt = `Preview of ${n}`;
       preview.dataset.previewState = "loading";
-      renderPresetPreview(params)
-        .then((url) => {
-          if (preview.isConnected) {
-            preview.src = url;
-            preview.dataset.previewState = "ready";
-          }
-        })
-        .catch((error) => {
-          console.warn(`Could not render ${n} preset-manager preview:`, error);
-          if (preview.isConnected) preview.dataset.previewState = "fallback";
-        });
+      if (!presetManagerOpen)
+        renderPresetPreview(params)
+          .then((url) => {
+            if (preview.isConnected) {
+              preview.src = url;
+              preview.dataset.previewState = "ready";
+            }
+          })
+          .catch((error) => {
+            console.warn(`Could not render ${n} preset-manager preview:`, error);
+            if (preview.isConnected) preview.dataset.previewState = "fallback";
+          });
       const title = document.createElement("input");
       title.value = n;
       title.style.flex = 1;
       row.append(
         preview,
         title,
-        button("check", () => apply(params)),
+        button("check", () => apply(params), "apply"),
       );
-      row.append(button("save_as", () => saveTsc(n, params)));
+      row.append(button("save_as", () => saveTsc(n, params), "save"));
       title.onchange = () => {
         const next = title.value.trim();
         if (next && next !== n && !saved[next]) {
@@ -383,7 +386,7 @@ export function start({ state, send, loaders, box, parseCube }) {
           store();
           render();
           refreshPresetPanel();
-        }));
+        }, "refresh"));
       row.append(button("delete", async () => {
           delete saved[n];
           if (!store()) {
@@ -400,7 +403,7 @@ export function start({ state, send, loaders, box, parseCube }) {
           }
           render();
           refreshPresetPanel();
-        }));
+        }, "delete"));
       return row;
     });
     list.replaceChildren(...rows);
@@ -412,6 +415,7 @@ export function start({ state, send, loaders, box, parseCube }) {
       list.append(empty);
     }
     refreshPresetPanel();
+    publishPresetManagerState();
   };
 
   add.onclick = () => {
@@ -431,6 +435,7 @@ export function start({ state, send, loaders, box, parseCube }) {
   let presetPreviewQueue = Promise.resolve();
   let presetPreviewId = 0;
   const presetPreviewCache = new Map();
+  const presetPreviewPending = new Map();
   const waitForPreviewMessage = (type, id = null) =>
     new Promise((resolve, reject) => {
       const onMessage = ({ data }) => {
@@ -473,6 +478,8 @@ export function start({ state, send, loaders, box, parseCube }) {
       : JSON.stringify(params);
     if (presetPreviewCache.has(cacheKey))
       return Promise.resolve(presetPreviewCache.get(cacheKey));
+    if (presetPreviewPending.has(cacheKey))
+      return presetPreviewPending.get(cacheKey);
     const task = presetPreviewQueue.then(async () => {
       if (isLmcPreset(params)) {
         const lib = await import("./truescene-library.js");
@@ -515,7 +522,94 @@ export function start({ state, send, loaders, box, parseCube }) {
       return url;
     });
     presetPreviewQueue = task.catch(() => {});
+    presetPreviewPending.set(cacheKey, task);
+    task.then(
+      () => {
+        if (presetPreviewPending.get(cacheKey) === task)
+          presetPreviewPending.delete(cacheKey);
+      },
+      () => {
+        if (presetPreviewPending.get(cacheKey) === task)
+          presetPreviewPending.delete(cacheKey);
+      },
+    );
     return task;
+  };
+  let presetManagerOpen = false;
+  let presetManagerRevision = 0;
+  const lutManagerPreviewCache = new Map();
+  const publishPresetManagerState = async () => {
+    if (!ipc || !presetManagerOpen) return;
+    const revision = ++presetManagerRevision;
+    let luts = [];
+    let lutError = "";
+    try {
+      const lib = await import("./truescene-library.js");
+      luts = await lib.listLuts();
+    } catch (error) {
+      lutError = error.message;
+      console.error("Could not load preset manager LUTs:", error);
+    }
+    const presets = Object.entries(saved).map(([name, params]) => ({
+      name,
+      isLmc: isLmcPreset(params),
+      preview: presetPreviewSrc,
+    }));
+    const sendState = () =>
+      ipc.send("truescene:preset-manager-state", {
+        presets,
+        luts,
+        lutPreviews: {},
+        lutError,
+      });
+    if (revision !== presetManagerRevision) return;
+    sendState();
+    const presetPreviewTask = Promise.all(
+      presets.map(async (preset) => {
+        try {
+          return await renderPresetPreview(saved[preset.name]);
+        } catch (error) {
+          console.warn(
+            `Could not render ${preset.name} preset manager preview:`,
+            error,
+          );
+          return presetPreviewSrc;
+        }
+      }),
+    );
+    const lutPreviewEntries = await Promise.all(
+      luts.map(async (name) => {
+        try {
+          if (!lutManagerPreviewCache.has(name)) {
+            const preview = await window.renderLutThumbnail?.(name, 88);
+            if (preview?.src) lutManagerPreviewCache.set(name, preview.src);
+          }
+          return [name, lutManagerPreviewCache.get(name) || ""];
+        } catch (error) {
+          console.warn(`Could not render ${name} LUT manager preview:`, error);
+          return [name, ""];
+        }
+      }),
+    );
+    const lutPreviews = Object.fromEntries(lutPreviewEntries);
+    if (revision !== presetManagerRevision) return;
+    ipc.send("truescene:preset-manager-state", {
+      presets,
+      luts,
+      lutPreviews,
+      lutError,
+    });
+    const previews = await presetPreviewTask;
+    if (revision !== presetManagerRevision) return;
+    ipc.send("truescene:preset-manager-state", {
+      presets: presets.map((preset, index) => ({
+        ...preset,
+        preview: previews[index],
+      })),
+      luts,
+      lutPreviews,
+      lutError,
+    });
   };
 
   const presetDetails = document.createElement("details");
@@ -577,7 +671,7 @@ export function start({ state, send, loaders, box, parseCube }) {
       return window.confirm(message);
     }
   };
-  const renderLuts = async () => {
+  const renderLuts = async (publish = true) => {
     const revision = ++lutRender;
     try {
       const lib = await import("./truescene-library.js");
@@ -586,12 +680,14 @@ export function start({ state, send, loaders, box, parseCube }) {
         if (revision === lutRender)
           lutMgr.innerHTML =
             '<p style="opacity:.6;margin:6px 0">No LUTs in the library.</p>';
+        if (publish) publishPresetManagerState();
         return;
       }
       const rows = await Promise.all(
         names.map(async (n) => {
           const row = document.createElement("div");
           row.className = "lut-library-item";
+          row.dataset.lutName = n;
           const preview = await window.renderLutThumbnail?.(n);
           if (preview) {
             preview.className = "lut-library-preview";
@@ -618,6 +714,7 @@ export function start({ state, send, loaders, box, parseCube }) {
               return;
             if (state.lut === n) await window.setLutByName?.(null);
             await lib.removeLut(n);
+            lutManagerPreviewCache.delete(n);
             window.refreshLuts?.();
             renderLuts();
           };
@@ -625,10 +722,15 @@ export function start({ state, send, loaders, box, parseCube }) {
           return row;
         }),
       );
-      if (revision === lutRender) lutMgr.replaceChildren(...rows);
+      if (revision === lutRender) {
+        lutMgr.replaceChildren(...rows);
+        if (publish) publishPresetManagerState();
+      }
     } catch (err) {
-      if (revision === lutRender)
+      if (revision === lutRender) {
         lutMgr.innerHTML = `<p style="opacity:.6;margin:6px 0">Cannot read the LUT library: ${err.message}</p>`;
+        if (publish) publishPresetManagerState();
+      }
     }
   };
   d.querySelector("#lutMgrAdd").onclick = () => {
@@ -641,6 +743,7 @@ export function start({ state, send, loaders, box, parseCube }) {
       try {
         const lib = await import("./truescene-library.js");
         const n = await lib.importLut(f);
+        lutManagerPreviewCache.delete(n);
         window.refreshLuts?.();
         renderLuts();
         window.notify?.("app", "done", `LUT added: ${n}`);
@@ -651,11 +754,60 @@ export function start({ state, send, loaders, box, parseCube }) {
     input.click();
   };
   window.app.presets = () => {
+    if (ipc) {
+      ipc.invoke("truescene:open-preset-manager").catch((error) => {
+        window.notify?.("app", "error", `Could not open Preset Manager: ${error.message}`);
+      });
+      return;
+    }
     document.querySelectorAll("dialog[open]").forEach((x) => x.close());
     d.showModal();
     render();
     renderLuts();
   };
+  ipc?.on("truescene:preset-manager-sync", () => {
+    presetManagerOpen = true;
+    render();
+    renderLuts(false);
+  });
+  ipc?.on("truescene:preset-manager-closed", () => {
+    presetManagerOpen = false;
+    presetManagerRevision++;
+  });
+  ipc?.on(
+    "truescene:preset-manager-command",
+    async (_event, command, payload = {}) => {
+      if (command === "save-current") {
+        name.value = payload.name || "";
+        add.click();
+      } else if (command === "save-file") {
+        d.querySelector("#presetSaveFile").click();
+      } else if (command === "open-file") {
+        d.querySelector("#presetOpenFile").click();
+      } else if (command === "add-lut") {
+        d.querySelector("#lutMgrAdd").click();
+      } else if (command === "remove-lut") {
+        const row = [...lutMgr.querySelectorAll(".lut-library-item")].find(
+          (item) => item.dataset.lutName === payload.name,
+        );
+        row?.querySelector("button")?.click();
+      } else if (
+        ["apply", "save", "refresh", "delete", "rename"].includes(command)
+      ) {
+        const row = [...list.querySelectorAll(".preset-item")].find(
+          (item) => item.dataset.presetName === payload.name,
+        );
+        if (command === "rename") {
+          const input = row?.querySelector("input");
+          if (!input) return;
+          input.value = payload.newName || "";
+          input.dispatchEvent(new Event("change"));
+        } else {
+          row?.querySelector(`[data-action="${command}"]`)?.click();
+        }
+      }
+    },
+  );
   const open = document.createElement("button");
   open.innerHTML = '<img src="icons/monosource/presets.svg" class="tint">';
   open.onclick = window.app.presets;

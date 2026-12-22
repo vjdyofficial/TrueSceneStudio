@@ -1338,18 +1338,22 @@ import('./truescene-library.js').then(lib => {
     lutPreviewBitmap = await createImageBitmap(image, { resizeWidth: 256, resizeHeight: 256 });
     return lutPreviewBitmap;
   }
-  async function lutThumb(name) {
+  async function lutThumb(name, size = 256) {
     const canvas = document.createElement('canvas');
-    canvas.width = canvas.height = 256;
+    canvas.width = canvas.height = size;
     const g = canvas.getContext('2d', { willReadFrequently: true });
     const source = await getLutPreviewBitmap();
-    g.drawImage(source, 0, 0, 256, 256);
+    g.drawImage(source, 0, 0, size, size);
     if (name) {
-      const { size, data } = parseCube(await lib.readLut(name));
-      const image = g.getImageData(0, 0, 256, 256), px = image.data;
-      const at = v => Math.max(0, Math.min(size - 1, Math.round(v / 255 * (size - 1))));
+      const { size: cubeSize, data } = parseCube(await lib.readLut(name));
+      const image = g.getImageData(0, 0, size, size), px = image.data;
+      const at = v =>
+        Math.max(0, Math.min(cubeSize - 1, Math.round(v / 255 * (cubeSize - 1))));
       for (let i = 0; i < px.length; i += 4) {
-        const o = (at(px[i]) + size * (at(px[i + 1]) + size * at(px[i + 2]))) * 3;
+        const o =
+          (at(px[i]) +
+            cubeSize * (at(px[i + 1]) + cubeSize * at(px[i + 2]))) *
+          3;
         for (let k = 0; k < 3; k++) px[i + k] = Math.round(Math.max(0, Math.min(1, data[o + k])) * 255);
       }
       g.putImageData(image, 0, 0);

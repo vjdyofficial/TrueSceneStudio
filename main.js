@@ -542,6 +542,10 @@ ipcMain.handle("truescene:choose-export-dir", async (e) => {
 
 let mainWindow;
 let mainWindowMenu = null;
+let exportQueueWindow = null;
+let settingsWindow = null;
+let presetManagerWindow = null;
+let settingsWindowSection = "preview";
 let aiEraseWindow = null;
 let aiEraseSource = null;
 let aiEraseReady = false;
@@ -552,6 +556,199 @@ let aiEraseJobCancelled = false;
 let aiEraseApplySequence = 0;
 const pendingAIEraseApplies = new Map();
 let aboutWindow = [];
+
+function openExportQueueWindow() {
+  if (exportQueueWindow && !exportQueueWindow.isDestroyed()) {
+    exportQueueWindow.show();
+    exportQueueWindow.focus();
+    return;
+  }
+  const win = new BrowserWindow({
+    title: "Export Queue — TrueScene Studio",
+    width: 900,
+    height: 720,
+    minWidth: 680,
+    minHeight: 520,
+    parent: mainWindow,
+    show: false,
+    backgroundColor: nativeTheme.shouldUseDarkColors ? "#1e2024" : "#e4e4e4",
+    icon: path.join(__dirname, "icon.png"),
+    autoHideMenuBar: true,
+    webPreferences: {
+      contextIsolation: false,
+      nodeIntegration: true,
+      devTools: !app.isPackaged,
+    },
+  });
+  exportQueueWindow = win;
+  win.setMenu(null);
+  win.loadFile(path.join(__dirname, "export-queue.html"));
+  win.once("ready-to-show", () => {
+    if (!win.isDestroyed()) win.show();
+  });
+  win.on("closed", () => {
+    if (exportQueueWindow === win) exportQueueWindow = null;
+  });
+}
+
+ipcMain.handle("truescene:open-export-queue", (event) => {
+  if (event.sender !== mainWindow?.webContents)
+    throw new Error("Only the editor can open the export queue.");
+  openExportQueueWindow();
+  return true;
+});
+
+ipcMain.on("truescene:queue-window-ready", (event) => {
+  if (event.sender !== exportQueueWindow?.webContents) return;
+  mainWindow?.webContents.send("truescene:queue-sync");
+});
+
+ipcMain.on("truescene:queue-command", (event, command, payload) => {
+  if (event.sender !== exportQueueWindow?.webContents) return;
+  mainWindow?.webContents.send("truescene:queue-command", command, payload);
+});
+
+ipcMain.on("truescene:queue-state", (event, state) => {
+  if (event.sender !== mainWindow?.webContents) return;
+  if (exportQueueWindow && !exportQueueWindow.isDestroyed())
+    exportQueueWindow.webContents.send("truescene:queue-state", state);
+});
+
+function guardUtilityWindow(win) {
+  win.setMenu(null);
+  win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  win.webContents.on("will-navigate", (event) => event.preventDefault());
+  win.webContents.on("will-redirect", (event) => event.preventDefault());
+  win.webContents.on("before-input-event", (event, input) => {
+    if (input.type !== "keyDown") return;
+    const key = input.key.toLowerCase();
+    if (key === "f5" || ((input.control || input.meta) && key === "r"))
+      event.preventDefault();
+  });
+}
+
+function createUtilityWindow({ title, file, width, height, minWidth, minHeight }) {
+  const win = new BrowserWindow({
+    title,
+    width,
+    height,
+    minWidth,
+    minHeight,
+    parent: mainWindow,
+    show: false,
+    backgroundColor: nativeTheme.shouldUseDarkColors ? "#1e2024" : "#e4e4e4",
+    icon: path.join(__dirname, "icon.png"),
+    autoHideMenuBar: true,
+    webPreferences: {
+      contextIsolation: false,
+      nodeIntegration: true,
+      devTools: !app.isPackaged,
+    },
+  });
+  guardUtilityWindow(win);
+  win.loadFile(path.join(__dirname, file));
+  win.once("ready-to-show", () => {
+    if (!win.isDestroyed()) win.show();
+  });
+  return win;
+}
+
+ipcMain.handle("truescene:open-settings-window", (event, section) => {
+  if (event.sender !== mainWindow?.webContents)
+    throw new Error("Only the editor can open Settings.");
+  settingsWindowSection = ["preview", "presets", "monitors"].includes(section)
+    ? section
+    : "preview";
+  if (settingsWindow && !settingsWindow.isDestroyed()) {
+    settingsWindow.show();
+    settingsWindow.focus();
+    settingsWindow.webContents.send(
+      "truescene:settings-section",
+      settingsWindowSection,
+    );
+    return true;
+  }
+  settingsWindow = createUtilityWindow({
+    title: "Settings — TrueScene Studio",
+    file: "settings-window.html",
+    width: 720,
+    height: 760,
+    minWidth: 560,
+    minHeight: 520,
+  });
+  const win = settingsWindow;
+  win.webContents.once("did-finish-load", () => {
+    if (!win.isDestroyed())
+      win.webContents.send("truescene:settings-section", settingsWindowSection);
+  });
+  win.on("closed", () => {
+    if (settingsWindow === win) settingsWindow = null;
+  });
+  return true;
+});
+
+ipcMain.handle("truescene:open-preset-manager", (event) => {
+  if (event.sender !== mainWindow?.webContents)
+    throw new Error("Only the editor can open Preset Manager.");
+  if (presetManagerWindow && !presetManagerWindow.isDestroyed()) {
+    presetManagerWindow.show();
+    presetManagerWindow.focus();
+    mainWindow.webContents.send("truescene:preset-manager-sync");
+    return true;
+  }
+  presetManagerWindow = createUtilityWindow({
+    title: "Preset Manager — TrueScene Studio",
+    file: "preset-manager.html",
+    width: 900,
+    height: 760,
+    minWidth: 640,
+    minHeight: 520,
+  });
+  const win = presetManagerWindow;
+  win.on("closed", () => {
+    if (presetManagerWindow === win) {
+      presetManagerWindow = null;
+      mainWindow?.webContents.send("truescene:preset-manager-closed");
+    }
+  });
+  return true;
+});
+
+ipcMain.on("truescene:settings-window-ready", (event) => {
+  if (event.sender === settingsWindow?.webContents)
+    mainWindow?.webContents.send("truescene:settings-sync");
+});
+
+ipcMain.on("truescene:settings-state", (event, state) => {
+  if (event.sender !== mainWindow?.webContents) return;
+  if (settingsWindow && !settingsWindow.isDestroyed())
+    settingsWindow.webContents.send("truescene:settings-state", state);
+});
+
+ipcMain.on("truescene:settings-change", (event, change) => {
+  if (event.sender !== settingsWindow?.webContents) return;
+  mainWindow?.webContents.send("truescene:settings-change", change);
+});
+
+ipcMain.on("truescene:preset-manager-window-ready", (event) => {
+  if (event.sender === presetManagerWindow?.webContents)
+    mainWindow?.webContents.send("truescene:preset-manager-sync");
+});
+
+ipcMain.on("truescene:preset-manager-state", (event, state) => {
+  if (event.sender !== mainWindow?.webContents) return;
+  if (presetManagerWindow && !presetManagerWindow.isDestroyed())
+    presetManagerWindow.webContents.send("truescene:preset-manager-state", state);
+});
+
+ipcMain.on("truescene:preset-manager-command", (event, command, payload) => {
+  if (event.sender !== presetManagerWindow?.webContents) return;
+  mainWindow?.webContents.send(
+    "truescene:preset-manager-command",
+    command,
+    payload,
+  );
+});
 
 const ABOUTAPP = (event) => {
   if (aboutWindow[0]) {
@@ -1412,23 +1609,34 @@ let forceAcrylicWindow = false;
 // ---- Factory Reset ----
 const appDataFolder = path.dirname(settingsPath);
 
-ipcMain.handle("truescene:factory-reset", async () => {
+ipcMain.handle("truescene:factory-reset", async (event) => {
+  if (
+    event.sender !== mainWindow?.webContents &&
+    event.sender !== settingsWindow?.webContents
+  )
+    throw new Error("Only the editor can run Factory Reset.");
+
   try {
-    // Close the separate monitor window first.
+    const owner = BrowserWindow.fromWebContents(event.sender) || mainWindow;
+    const confirmation = await dialog.showMessageBox(owner, {
+      type: "warning",
+      buttons: ["Cancel", "Erase App Data"],
+      defaultId: 0,
+      cancelId: 0,
+      title: "Final Factory Reset Confirmation",
+      message: "Permanently erase all TrueScene Studio app data?",
+      detail:
+        "This deletes saved settings, presets, edits, LUTs, masks, and other TrueScene Studio data. Original photos and exported files are not affected.",
+    });
+    if (confirmation.response !== 1) return false;
+
     closeMonitor();
-
-    // Reset the in-memory settings object too.
-    for (const key of Object.keys(settings)) {
-      delete settings[key];
-    }
-
-    settings.firsttime = true;
-    saveSettings(settings);
-
-    // Restart TrueScene Studio with fresh settings.
+    await event.sender.session.clearStorageData({
+      storages: ["localstorage"],
+    });
+    await fsp.rm(appDataFolder, { recursive: true, force: true });
     app.relaunch();
-    app.exit(0);
-
+    setTimeout(() => app.exit(0), 100);
     return true;
   } catch (error) {
     console.error("[FACTORY RESET] Failed:", error);
