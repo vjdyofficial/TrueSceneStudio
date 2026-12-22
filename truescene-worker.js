@@ -24,6 +24,7 @@ let gl,
   proofOn = false,
   proofProfile = "srgb",
   proofRT = null,
+  contextLost = false,
   dirty = false;
 let S = 1, // working scale (1 = full quality)
   imgW = 0,
@@ -33,6 +34,7 @@ let S = 1, // working scale (1 = full quality)
   MASK_PREVIEW_MAX = 800; // longest side while brush painting
 const D = {
   exposure: 0,
+  rawGrayReducer: 0,
   contrast: 0,
   highlights: 0,
   shadows: 0,
@@ -45,6 +47,9 @@ const D = {
   wbGain: [1, 1, 1],
   vibrance: 0,
   saturation: 0,
+  hdrScape: 0,
+  hdrBlend: 0.5,
+  hdrDetail: 0.5,
   sharpen: 0,
   sharpenEdges: 0,
   structure: 0,
@@ -76,7 +81,9 @@ const D = {
   mbSize: 0.5,
   mbX: 0.5,
   mbY: 0.5,
-  relightOn: true,
+  fov: 0,
+  fovOn: false,
+  relightOn: false,
   relightMode: 1,
   relightMethod: 0,
   relightCenterX: 0.5,
@@ -377,16 +384,18 @@ const HEAD = `#version 300 es
 precision highp float;in vec2 v;out vec4 o;
 float luma(vec3 c){return dot(c,vec3(.2126,.7152,.0722));}
 `;
-const BEFORE = `uniform sampler2D uSrc;uniform vec4 uCrop;uniform mat3 uH;
+const BEFORE = `uniform sampler2D uSrc;uniform vec4 uCrop;uniform mat3 uH;uniform vec2 uRes;uniform float uFov;
 void main(){
  vec3 q=uH*vec3(v*2.-1.,1.);vec2 uv=q.xy/q.z*.5+.5;
+ vec2 aspect=vec2(uRes.x/uRes.y,1.),fovRadial=(uv-.5)*aspect/max(length(vec2(uRes.x/uRes.y,1.))*.5,1e-5);
+ uv=.5+(fovRadial/(1.+clamp(uFov,-1.,1.)*.3*dot(fovRadial,fovRadial)))*max(length(vec2(uRes.x/uRes.y,1.))*.5,1e-5)/aspect;
  if(any(lessThan(uv,vec2(0)))||any(greaterThan(uv,vec2(1)))){o=vec4(0,0,0,1);return;}
  o=texture(uSrc,uCrop.xy+uv*(1.-uCrop.zw));
 }`;
 const COPY = `uniform sampler2D uSrc;void main(){o=texture(uSrc,v);}`;
 // Color pass: everything that goes into a .cube export
 const COLOR = `uniform sampler2D uImg,uCurve;uniform vec4 uCrop;
-uniform float uExp,uCon,uHi,uSh,uWh,uBl,uBri,uTemp,uTint,uVib,uSat,uBlend,uBal,uRawExp,uRawHi,uRawSh,uRawOn;
+uniform float uExp,uCon,uHi,uSh,uWh,uBl,uBri,uTemp,uTint,uVib,uSat,uBlend,uBal,uRawExp,uRawHi,uRawSh,uRawGray,uRawOn;
 uniform float uCurveMode;
 uniform vec3 uWb;
 uniform highp sampler3D uLut;uniform float uLutN,uLutAmt;
@@ -435,6 +444,9 @@ void main(){
   // RAW Shadow Compensation
   float rawShadowMask = 1.0 - smoothstep(0.015, 0.45, rawLum);
   source *= exp2(uRawSh * rawShadowMask);
+  float rawGrayMask = max(rawShadowMask, highlightMask);
+  float rawSourceLuma = luma(source);
+  source = vec3(rawSourceLuma) + (source - vec3(rawSourceLuma)) * (1.0 + uRawGray * rawGrayMask);
  }
  vec3 c=pow(max(source,vec3(0.)),vec3(2.2));
  c*=vec3(1.+.25*uTemp+.05*uTint,1.-.15*uTint,1.-.25*uTemp+.05*uTint)*exp2(uExp);
@@ -541,8 +553,8 @@ let dxTex = null,
   dxAsp = 1; // double exposure image
 let brushTex = null,
   blankTex = null; // painted mask, and an empty 1x1 fallback
-const FX = `uniform sampler2D uSrc,uBlur,uBloomT,uHalT,uGlowT,uTexT,uDehT;uniform mat3 uH;uniform vec2 uRes;uniform vec4 uCrop;
-uniform float uSharp,uEdge,uStructure,uGlow,uTex,uGrain,uVig,uVigRound,uDehaze,uBloom,uHal,uHalGL,uHalDst,uHalShift,uCA,uCAFall,uCABal,uCAAna,uGrainSz,uVigSz,uVigFe,uDuo,uDuoBal,uDuoCon;uniform vec4 uRed[8];uniform sampler2D uDx;uniform float uPix,uDrama,uDramaCl,uDramaDe,uFog,uFogH,uFogPatch,uDxA,uDxMode,uDxAsp;uniform vec3 uDuoA,uDuoB;
+const FX = `uniform sampler2D uSrc,uBlur,uBloomT,uHalT,uGlowT,uTexT,uDehT;uniform mat3 uH;uniform vec2 uRes;uniform vec4 uCrop;uniform float uFov;
+uniform float uSharp,uEdge,uStructure,uGlow,uTex,uGrain,uVig,uVigRound,uDehaze,uBloom,uHal,uHalGL,uHalDst,uHalShift,uCA,uCAFall,uCABal,uCAAna,uGrainSz,uVigSz,uVigFe,uDuo,uDuoBal,uDuoCon,uHdrScape,uHdrBlend,uHdrDetail;uniform vec4 uRed[8];uniform sampler2D uDx;uniform float uPix,uDrama,uDramaCl,uDramaDe,uFog,uFogH,uFogPatch,uDxA,uDxMode,uDxAsp;uniform vec3 uDuoA,uDuoB;
 uniform vec3 uHalCol;uniform vec4 uSel[8],uSelA[8]; // sel: x,y,radius,active  adj: bright,contrast,sat,structure
 uniform sampler2D uBrush,uMbMask,uSubjectMask;uniform float uMbAmt,uMbMode,uMbMaskMode,uMbSamples,uMbAng,uMbSize,uRelOn,uRelMethod,uBrushOn,uMaskExp,uMaskCon,uMaskSat,uMaskTemp,uMaskShow,uSubjectMaskOn,uSubjectMaskShow,uSubjectExp,uSubjectCon,uSubjectSat,uSubjectTemp,uBackgroundExp,uBackgroundCon,uBackgroundSat,uBackgroundTemp;uniform vec4 uRel1,uRel2,uRel3,uRelAmbient;uniform vec3 uRel1Color,uRel2Color,uRel3Color,uRelAmbientColor;uniform vec2 uRelCenter,uRelP1,uRelP2,uRelP3;uniform vec4 uGradOn,uGradInvert,uGradShow,uGradShape,uGradP1,uGradP2,uGradP3,uGradP4,uGradA1,uGradA2,uGradA3,uGradA4;uniform vec2 uMbC;
 float hash(vec2 p){return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453);}
@@ -593,6 +605,8 @@ float relightCenterField(vec2 uv,vec2 center,vec2 aspect,float radius,float soft
 }
 void main(){
  vec3 q=uH*vec3(v*2.-1.,1.);vec2 uv=q.xy/q.z*.5+.5;
+ vec2 fovAspect=vec2(uRes.x/uRes.y,1.),fovRadial=(uv-.5)*fovAspect/max(length(vec2(uRes.x/uRes.y,1.))*.5,1e-5);
+ uv=.5+(fovRadial/(1.+clamp(uFov,-1.,1.)*.3*dot(fovRadial,fovRadial)))*max(length(vec2(uRes.x/uRes.y,1.))*.5,1e-5)/fovAspect;
  if(any(lessThan(uv,vec2(0)))||any(greaterThan(uv,vec2(1)))){o=vec4(0,0,0,1);return;}
  vec2 px=1./uRes,r=uv-.5,asp=vec2(uRes.x/uRes.y,1.);
  float caFalloff=uCAFall<=.0001?1.:pow(clamp(length(r)*1.414,0.,1.),uCAFall);
@@ -665,6 +679,14 @@ void main(){
   h=mix(h,h*h*(3.-2.*h),.8);h=mix(h,vec3(luma(h)),uDramaDe);c=mix(c,h,uDrama);}
  if(uFog>0.){float n=vnoise(uv*asp*4.)*.65+vnoise(uv*asp*11.)*.35;
   float f=uFog*(1.-smoothstep(uFogH-.3,uFogH+.3,uv.y))*(1.-uFogPatch*n);c=mix(c,vec3(.82,.85,.88),f);}
+ if(uHdrScape>0.){
+  vec3 tone=clamp(c,0.,1.);
+  vec3 dark=tone/(1.+tone*.8);
+  vec3 light=1.-(1.-tone)/(1.+(1.-tone)*.8);
+  tone=mix(dark,light,clamp(uHdrBlend,0.,1.));
+  tone=clamp(tone+(c-texture(uBlur,uv).rgb)*(.2+uHdrDetail*1.2),0.,1.);
+  c=mix(c,tone,clamp(uHdrScape,0.,1.));
+ }
  c=mix(c,mix(uDuoA,uDuoB,clamp((luma(c)-.5)*(1.+uDuoCon*2.)+.5+uDuoBal*.5,0.,1.)),uDuo);
  vec2 maskUv=uCrop.xy+uv*(1.-uCrop.zw);
  float brush=texture(uBrush,maskUv).r;
@@ -732,8 +754,8 @@ float cgGain(float h){
 }
 void main(){
   vec3 original=texture(uSrc,v).rgb;
-  vec3 center=rgbToYcc(original),sum=center;
-  float total=1.;
+  vec3 center=rgbToYcc(original),sum=center,detailSum=center;
+  float total=1.,detailTotal=1.;
   for(int y=-1;y<=1;y++)for(int x=-1;x<=1;x++){
     if(x==0&&y==0)continue;
     vec2 offset=vec2(float(x),float(y))*uTexel;
@@ -741,16 +763,20 @@ void main(){
     float spatial=(x==0||y==0)?1.:.70710678;
     float weight=spatial*exp(-abs(sampleYcc.x-center.x)*24.);
     sum+=sampleYcc*weight;total+=weight;
+    detailSum+=sampleYcc*spatial;detailTotal+=spatial;
   }
-  vec3 average=sum/total;
+  vec3 average=sum/total,detailAverage=detailSum/detailTotal;
   float lumaDenoise=max(0.,(uLumaNoise-1.)*.45+(uLumaA-1.)*.3+(uLumaB-1.)*.25);
   float chromaDenoise=max(0.,(uChromaA-1.)*.5+(uChromaB-1.)*.5);
-  float edge=smoothstep(.015,.16,abs(center.x-average.x));
-  center.x=mix(center.x,average.x,clamp(1.-exp(-lumaDenoise*.65),0.,.9)*(1.-edge*.8));
-  center.yz=mix(center.yz,average.yz,clamp(1.-exp(-chromaDenoise*.7),0.,.95)*(1.-edge*.4));
-  float sharpAmount=clamp((uSharpA-1.)*.55+(uSharpB-1.)*.25+(uSharpEdge-1.)*.2,-1.,2.);
-  float detailMask=smoothstep(.003,.08,abs(center.x-average.x));
-  center.x=clamp(center.x+(center.x-average.x)*sharpAmount*detailMask,0.,1.);
+  float edge=smoothstep(.008,.06,abs(center.x-average.x));
+  float lumaAmount=clamp(1.-exp(-lumaDenoise*1.1),0.,.97);
+  float chromaAmount=clamp(1.-exp(-chromaDenoise*1.1),0.,.98);
+  center.x=mix(center.x,average.x,lumaAmount*(1.-edge*.9));
+  center.yz=mix(center.yz,average.yz,chromaAmount*(1.-edge*.5));
+  float sharpAmount=clamp((uSharpA-1.)*.7+(uSharpB-1.)*.3+(uSharpEdge-1.)*.2,-1.,3.);
+  float highpass=center.x-detailAverage.x;
+  float detailMask=smoothstep(.04,.12,abs(highpass));
+  center.x=clamp(center.x+clamp(highpass*sharpAmount*detailMask,-.08,.08),0.,1.);
   vec3 gains=vec3(max(uRedGain,0.),max(uGreenGain,0.),1.);
   // Normalize boosts before applying them so channel gains retain highlight headroom.
   gains/=max(1.,max(gains.r,max(gains.g,gains.b)));
@@ -1000,7 +1026,12 @@ async function captureBeforeBitmap(size) {
     prog.before,
     out,
     { uSrc: imgTex },
-    { uCrop: cropCut, uH: perspective() },
+    {
+      uCrop: cropCut,
+      uH: perspective(),
+      uRes: [w, h],
+      uFov: P.fovOn ? P.fov : 0,
+    },
   );
   const bitmap = await createImageBitmap(readTarget(out));
   free(out);
@@ -1191,6 +1222,7 @@ function colorUniforms(includeRaw = true) {
     uRawExp: includeRaw ? P.rawExposureComp || 0 : 0,
     uRawHi: includeRaw ? P.rawHighlightsComp || 0 : 0,
     uRawSh: includeRaw ? P.rawShadowComp || 0 : 0,
+    uRawGray: includeRaw ? P.rawGrayReducer || 0 : 0,
     uRawOn: includeRaw && imgFloat ? 1 : 0,
     uHsl: hsl,
     ...G,
@@ -1420,6 +1452,7 @@ function render() {
   if (
     P.sharpen < 0 ||
     P.structure > 0 ||
+    P.hdrScape > 0 ||
     P.drama > 0 ||
     (P.points || []).length
   ) {
@@ -1491,6 +1524,7 @@ function render() {
       uH: perspective(),
       uCrop: cropCut,
       uRes: [T.full.w, T.full.h],
+      uFov: P.fovOn ? P.fov : 0,
       uGrainSz: 1 + P.grainSize * 3,
       uVigSz: P.vigSize,
       uVigFe: P.vigFeather,
@@ -1587,6 +1621,9 @@ function render() {
       uGradA4: [P.grad4Exp, P.grad4Con, P.grad4Sat, P.grad4Temp],
       uDuoA: rgb(P.duoShadow),
       uDuoB: rgb(P.duoHigh),
+      uHdrScape: P.hdrScape,
+      uHdrBlend: P.hdrBlend,
+      uHdrDetail: P.hdrDetail,
       uVig: P.vignette,
       uVigRound: P.vigRound,
       uDehaze: P.dehaze,
@@ -1660,12 +1697,13 @@ const heavy = () =>
   (P.lensOn !== false && (P.lens > 0 || P.lensShow)) ||
   (P.dofOn !== false && hasMask && (P.dof > 0 || P.dofShowMask));
 function request() {
+  if (contextLost) return;
   const interactive = performance.now() <= interactiveMaskUntil;
   if (dirty && !interactive) return;
   if (!dirty) dirty = true;
   clearTimeout(pendingT);
   const wait =
-    heavy() && !interactive
+    heavy() && S >= 1 && !interactive
       ? Math.max(0, HEAVY_MS - (performance.now() - lastRender))
       : 0;
   const run = () =>
@@ -1869,9 +1907,9 @@ function resize(w, h) {
   // canvas + render targets for a new photo
   imgW = w;
   imgH = h;
-  cv.width = w;
-  cv.height = h;
-  S = 1;
+  S = Math.min(1, PREVIEW_MAX / Math.max(imgW, imgH));
+  cv.width = Math.max(1, Math.round(w * S));
+  cv.height = Math.max(1, Math.round(h * S));
   hasMask = false;
   hasSubjectMask = false;
   img = true;
@@ -1885,7 +1923,7 @@ function resize(w, h) {
     sourceWidth: srcW,
     sourceHeight: srcH,
   });
-  request();
+  editing();
 }
 let holding = false; // true while a slider, wheel or curve is held down
 function settle() {
@@ -2000,7 +2038,23 @@ function sampleOriginalWhiteBalance(x, y) {
   );
   const px = Math.max(0, Math.min(imgW - 1, Math.floor(x * imgW)));
   const py = Math.max(0, Math.min(imgH - 1, Math.floor((1 - y) * imgH)));
-  const rgb = readOriginalPixel(px, py);
+  const left = Math.max(0, px - 2), bottom = Math.max(0, py - 2);
+  const width = Math.min(imgW - left, 5), height = Math.min(imgH - bottom, 5);
+  const pixels = imgFloat
+    ? new Float32Array(width * height * 4)
+    : new Uint8Array(width * height * 4);
+  gl.readPixels(left, bottom, width, height, gl.RGBA, imgFloat ? gl.FLOAT : gl.UNSIGNED_BYTE, pixels);
+  const scale = imgFloat ? 1 : 1 / 255;
+  const rgb = [0, 0, 0];
+  for (let i = 0; i < pixels.length; i += 4) {
+    rgb[0] += pixels[i] * scale;
+    rgb[1] += pixels[i + 1] * scale;
+    rgb[2] += pixels[i + 2] * scale;
+  }
+  const count = width * height;
+  rgb[0] /= count;
+  rgb[1] /= count;
+  rgb[2] /= count;
   gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   gl.deleteFramebuffer(fb);
   return rgb;
@@ -2087,6 +2141,7 @@ function exportCube(N = 33) {
 
 const handle = async ({ data: m }) => {
   try {
+    if (contextLost) return;
     if (m.type === "init") {
       cv = m.canvas;
       gl = cv.getContext("webgl2", {
@@ -2103,6 +2158,10 @@ const handle = async ({ data: m }) => {
       };
       cv.addEventListener("webglcontextlost", (event) => {
         event.preventDefault();
+        contextLost = true;
+        dirty = false;
+        clearTimeout(pendingT);
+        clearTimeout(idleT);
         postMessage({ type: "webgl-context-lost" });
         restoreTimer = setTimeout(reportUnrecoverable, 3000);
       });
@@ -2349,14 +2408,14 @@ const handle = async ({ data: m }) => {
         ),
         params,
       };
-      request();
+      editing();
     } else if (m.type === "lmcReset") {
       LMC = {
         enabled: false,
         strength: 1,
         params: {},
       };
-      request();
+      editing();
     } else if (m.type === "autoWhiteBalance") {
       const gains = autoWhiteBalance();
       postMessage({ type: "whiteBalanceAuto", gains });
@@ -2364,6 +2423,9 @@ const handle = async ({ data: m }) => {
       const rgb = sampleOriginalWhiteBalance(m.x, m.y);
       postMessage({
         type: "whiteBalancePicked",
+        requestId: m.requestId,
+        x: m.x,
+        y: m.y,
         rgb,
         gains: wbGainsFromRGB(rgb),
       });

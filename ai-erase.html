@@ -47,12 +47,24 @@
       <section class="ai-preview">
         <div class="ai-preview-head">
           <strong id="previewLabel">Original · mask overlay</strong>
-          <div>
+          <div class="ai-preview-controls">
+            <div class="ai-zoom-controls" role="group" aria-label="Preview zoom">
+              <button type="button" id="aiZoomOut" title="Zoom out" aria-label="Zoom out" disabled>
+                <img src="icons/monosource/zoom_out.svg" alt="">
+              </button>
+              <input id="aiZoomRange" type="range" min="25" max="1000" value="100" step="5" aria-label="Preview zoom" disabled>
+              <output id="aiZoomValue">100%</output>
+              <button type="button" id="aiZoomIn" title="Zoom in" aria-label="Zoom in" disabled>
+                <img src="icons/monosource/zoom_in.svg" alt="">
+              </button>
+              <button type="button" id="aiZoomFit" disabled>Fit</button>
+            </div>
+            <small class="ai-pan-hint">Space / middle-drag to pan</small>
             <button type="button" id="showOriginal" class="selected" disabled>Before</button>
             <button type="button" id="showResult" disabled>After</button>
           </div>
         </div>
-        <div id="imageViewport">
+        <div id="imageViewport" title="Hold Space and drag, or middle-drag, to pan while zoomed">
           <div id="canvasStack">
             <canvas id="originalCanvas"></canvas>
             <canvas id="maskCanvas"></canvas>

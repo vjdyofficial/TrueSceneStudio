@@ -113,7 +113,7 @@ export function start({ state, send, loaders, box, worker, container = null }) {
 
   const panel = document.createElement('div');
   panel.className = 'gcam-panel';
-  panel.innerHTML = `<div class="gcam-panel-toggle"><span>Enable independent LMC preview shader</span><label class="byp"><input type="checkbox"> On</label></div><div class="gcam-in"></div>`;
+  panel.innerHTML = `<div class="gcam-panel-toggle"><span>Enable independent LMC preview shader</span><label class="byp"><input type="checkbox" class="switch"> On</label></div><div class="gcam-in"></div>`;
   if (container) container.append(panel);
   else (document.querySelector('.ts-preset-panel') || box.Color.parentNode).after(panel);
   const body = panel.querySelector('.gcam-in'), onBox = panel.querySelector('.byp input');

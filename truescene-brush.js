@@ -12,7 +12,7 @@ export function start({ state, send, box, viewEl, worker, loaders }) {
     <p class="brush-hint">Pick Brush or Eraser, then paint on the photo.</p>
     <label class="row"><span>Size</span><input id="brushSize" type="range" min="0.01" max="0.4" step="0.005" value="0.08"></label>
     <label class="row"><span>Softness</span><input id="brushSoft" type="range" min="0" max="1" step="0.01" value="0.6"></label>
-    <label class="row"><span>Show mask</span><input id="brushShow" type="checkbox"></label>
+    <label class="row"><span>Show mask</span><input id="brushShow" class="switch" type="checkbox"></label>
     <button type="button" id="brushClear">Clear mask</button>
     <h4>Masked adjustments</h4>
     <div id="brushAdjust"></div>`;

@@ -168,7 +168,7 @@ function updateZoom() {
 }
 
 function setZoom(value) {
-  zoom = Math.max(0.25, Math.min(4, value));
+  zoom = Math.max(0.25, Math.min(10, value));
   updateZoom();
 }
 

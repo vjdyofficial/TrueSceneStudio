@@ -399,7 +399,7 @@ export function start(worker) {
         [2400, "2400 px"],
         [100000, "Full"],
       ])}
-      ${pick("interval", "Blur render interval", [
+      ${pick("interval", "Full-size blur render interval", [
         [100, "100 ms"],
         [250, "250 ms"],
         [500, "500 ms"],

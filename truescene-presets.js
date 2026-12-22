@@ -8,8 +8,9 @@ const isLmcPreset = (preset) =>
 const skip =
   /^(points|picks|perspX|perspY|perspZ|crop|redEyes|depthPoints|lensDepthPoints|lensX|lensY|mbX|mbY|gradX1|gradY1|gradX2|gradY2|grad[1-4]X[12]|grad[1-4]Y[12]|gradSelected|dofShowMask|lensShow|maskShow|gradShowMask|subjectMaskShow|grad[1-4]Show)$/i;
 const BUILTIN = {
-  Vivid: { vibrance: 0.55, saturation: 0.22, contrast: 0.12 },
+  Vivid: { relightOn: false, vibrance: 0.55, saturation: 0.22, contrast: 0.12 },
   Inverted: {
+    relightOn: false,
     duo: 1,
     duoShadow: "#ffffff",
     duoHigh: "#000000",
@@ -526,7 +527,7 @@ export function start({ state, send, loaders, box, parseCube }) {
   function refreshPresetPanel() {
     if (!presetPanelList) return;
     const entries = [
-      ["Default", {}],
+      ["Default", { relightOn: false }],
       ...Object.entries(BUILTIN),
       ...Object.entries(saved),
     ];

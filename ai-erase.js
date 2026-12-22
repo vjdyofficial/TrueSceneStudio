@@ -13,8 +13,19 @@ const status = $("status");
 const modelNotice = $("modelNotice");
 const brushSize = $("brushSize");
 const maskThreshold = $("maskThreshold");
+const imageViewport = $("imageViewport");
+const canvasStack = $("canvasStack");
+const zoomRange = $("aiZoomRange");
+const zoomValue = $("aiZoomValue");
 
 let source = null;
+let zoom = 1;
+let spaceDown = false;
+let panning = false;
+let panStartX = 0;
+let panStartY = 0;
+let panStartScrollLeft = 0;
+let panStartScrollTop = 0;
 let baseMask = new Uint8Array();
 let strokes = [];
 let redoStrokes = [];
@@ -25,6 +36,77 @@ let drawMode = "paint";
 let processing = false;
 let modelPath = "";
 let modelName = "";
+
+function updateZoom() {
+  zoomRange.value = String(Math.round(zoom * 100));
+  zoomValue.textContent = `${Math.round(zoom * 100)}%`;
+  if (!source) return;
+  const width = Math.max(1, imageViewport.clientWidth - 16);
+  const height = Math.max(1, imageViewport.clientHeight - 16);
+  const fit = Math.min(1, width / source.width, height / source.height);
+  canvasStack.style.width = `${Math.max(1, Math.round(source.width * fit * zoom))}px`;
+  canvasStack.style.height = `${Math.max(1, Math.round(source.height * fit * zoom))}px`;
+  imageViewport.dataset.canPan = String(zoom > 1);
+  imageViewport.classList.toggle("pan-armed", spaceDown && zoom > 1);
+}
+
+function setZoom(value) {
+  zoom = Math.max(0.25, Math.min(10, value));
+  updateZoom();
+}
+
+zoomRange.oninput = () => setZoom(Number(zoomRange.value) / 100);
+$("aiZoomIn").onclick = () => setZoom(zoom + 0.1);
+$("aiZoomOut").onclick = () => setZoom(zoom - 0.1);
+$("aiZoomFit").onclick = () => setZoom(1);
+if (window.ResizeObserver) new ResizeObserver(updateZoom).observe(imageViewport);
+else window.addEventListener("resize", updateZoom);
+
+window.addEventListener("keydown", (event) => {
+  if (event.code !== "Space" || event.repeat) return;
+  if (event.target instanceof Element && event.target.closest("button, select, textarea, input:not([type='range']), [contenteditable='true']")) return;
+  spaceDown = true;
+  imageViewport.classList.toggle("pan-armed", zoom > 1 && !!source);
+  event.preventDefault();
+});
+window.addEventListener("keyup", (event) => {
+  if (event.code === "Space") {
+    spaceDown = false;
+    imageViewport.classList.remove("pan-armed");
+  }
+});
+
+imageViewport.addEventListener("pointerdown", (event) => {
+  if (!source || zoom <= 1 || !(event.button === 1 || (event.button === 0 && spaceDown))) return;
+  event.preventDefault();
+  panning = true;
+  panStartX = event.clientX;
+  panStartY = event.clientY;
+  panStartScrollLeft = imageViewport.scrollLeft;
+  panStartScrollTop = imageViewport.scrollTop;
+  imageViewport.classList.add("is-panning");
+  imageViewport.setPointerCapture(event.pointerId);
+});
+imageViewport.addEventListener("pointermove", (event) => {
+  if (!panning) return;
+  const dx = event.clientX - panStartX;
+  const dy = event.clientY - panStartY;
+  imageViewport.scrollLeft = panStartScrollLeft - dx;
+  imageViewport.scrollTop = panStartScrollTop - dy;
+});
+const finishPan = () => {
+  if (!panning) return;
+  panning = false;
+  imageViewport.classList.remove("is-panning");
+};
+imageViewport.addEventListener("pointerup", finishPan);
+imageViewport.addEventListener("pointercancel", finishPan);
+imageViewport.addEventListener("lostpointercapture", finishPan);
+window.addEventListener("blur", () => {
+  spaceDown = false;
+  imageViewport.classList.remove("pan-armed");
+  finishPan();
+});
 
 function message(text, isError = false) {
   status.textContent = text;
@@ -254,7 +336,11 @@ function receiveSource(payload) {
   );
   $("imageName").textContent = `${source.name} · ${source.width} × ${source.height}`;
   $("emptyState").hidden = true;
-  $("canvasStack").style.display = "block";
+  canvasStack.style.display = "block";
+  zoom = 1;
+  for (const id of ["aiZoomRange", "aiZoomIn", "aiZoomOut", "aiZoomFit"])
+    $(id).disabled = false;
+  updateZoom();
   $("brushSize").disabled = false;
   $("maskThreshold").disabled = false;
   $("showOriginal").disabled = false;
@@ -287,7 +373,7 @@ $("showResult").onclick = showAfter;
 
 $("canvasStack").addEventListener("pointerdown", (event) => {
   if (!source || processing || resultCanvas.hidden === false) return;
-  if (event.button !== 0) return;
+  if (event.button !== 0 || spaceDown) return;
   drawing = true;
   $("canvasStack").setPointerCapture(event.pointerId);
   activeStroke = {

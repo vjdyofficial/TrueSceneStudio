@@ -47,6 +47,7 @@ export function start({
   getPoints,
   getDepthPoints,
   getLensDepthPoints,
+  getWhiteBalancePoint,
   getSelectedGradient,
   panel
 }) {
@@ -573,6 +574,15 @@ export function start({
       dot(projected.x, projected.y, '#64b5f6');
     }
 
+    const whiteBalancePoint = getWhiteBalancePoint?.();
+    if (whiteBalancePoint && Number.isFinite(whiteBalancePoint.x) && Number.isFinite(whiteBalancePoint.y)) {
+      const projected = projectPoint(whiteBalancePoint.x, whiteBalancePoint.y);
+      if (projected) {
+        photoRing(whiteBalancePoint.x, whiteBalancePoint.y, 10, '#f6c85f');
+        dot(projected.x, projected.y, '#f6c85f');
+      }
+    }
+
     const handle = (cx, cy, color) => {
       ctx.beginPath(); ctx.arc(cx, cy, 5, 0, Math.PI * 2);
       ctx.fillStyle = '#111'; ctx.fill();
@@ -841,7 +851,7 @@ export function start({
 
       row.innerHTML = `
         <span>${text}</span>
-        <input type="checkbox">
+        <input type="checkbox" class="switch">
       `;
 
       const input = row.querySelector('input');

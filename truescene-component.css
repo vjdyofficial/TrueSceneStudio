@@ -476,6 +476,10 @@ h4 {
   --view-transition: transform 0.2s linear;
 }
 
+#viewport.is-panning {
+  --view-transition: transform 0.1s ease-out;
+}
+
 #viewport[data-cropping="true"] > #overlay,
 #viewport[data-cropping="true"] > #before,
 #viewport[data-cropping="true"] > #compareDivider {
@@ -1975,6 +1979,45 @@ label {
 .gcam-panel .gcam-raw code {
   color: var(--text);
   font-family: monospace;
+}
+
+.wb-controls {
+  display: grid;
+  gap: 6px;
+  padding: 6px 0;
+  border-top: 1px solid var(--line);
+}
+
+.wb-controls .wb-pick {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+}
+
+.wb-controls .wb-pick img {
+  width: 18px;
+  height: 18px;
+}
+
+.wb-controls .wb-pick.active {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.wb-controls .wb-sample {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+}
+
+.wb-controls .wb-swatch {
+  width: 14px;
+  height: 14px;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  background: var(--wb-swatch);
 }
 
 .lmc-workspace-head {

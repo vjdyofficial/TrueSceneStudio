@@ -1,5 +1,26 @@
 export function createPerspectiveTransform(state = {}, aspect = 1) {
   aspect = Number.isFinite(aspect) && aspect > 0 ? aspect : 1;
+  const fov = state.fovOn && Number.isFinite(state.fov) ? Math.max(-1, Math.min(1, state.fov)) : 0;
+  const fovRadius = Math.hypot(aspect, 1) * 0.5;
+  const distortFov = (x, y, inverse = false) => {
+    let dx = (x - 0.5) * aspect / fovRadius;
+    let dy = (y - 0.5) / fovRadius;
+    const radius = Math.hypot(dx, dy);
+    if (radius < 1e-8 || !fov) return { x, y };
+    const k = fov * 0.3;
+    let mappedRadius;
+    if (inverse) {
+      const discriminant = 1 - 4 * k * radius * radius;
+      if (discriminant < 0) return { x: NaN, y: NaN };
+      mappedRadius = (2 * radius) / (1 + Math.sqrt(discriminant));
+    } else {
+      mappedRadius = radius / (1 + k * radius * radius);
+    }
+    const scale = mappedRadius / radius;
+    dx *= scale;
+    dy *= scale;
+    return { x: 0.5 + dx * fovRadius / aspect, y: 0.5 + dy * fovRadius };
+  };
   const r = (-(Number.isFinite(state.rotate) ? state.rotate : 0) * Math.PI) / 180;
   const c = Math.cos(r), s = Math.sin(r);
   const scale = Number.isFinite(state.scale) && state.scale !== 0 ? state.scale : 1;
@@ -43,10 +64,15 @@ export function createPerspectiveTransform(state = {}, aspect = 1) {
     return { x: qx / qz * 0.5 + 0.5, y: 0.5 - qy / qz * 0.5 };
   };
   return {
-    sourceToOutput: (x, y) => inverse ? project(inverse, x, y) : { x, y },
+    sourceToOutput: (x, y) => {
+      const point = distortFov(x, y, true);
+      return inverse && Number.isFinite(point.x) && Number.isFinite(point.y)
+        ? project(inverse, point.x, point.y) : point;
+    },
     outputToSource: (x, y) => {
       const point = project(matrix, x, y);
-      return Number.isFinite(point.x) && Number.isFinite(point.y) ? point : { x, y };
+      if (!Number.isFinite(point.x) || !Number.isFinite(point.y)) return { x, y };
+      return distortFov(point.x, point.y);
     },
   };
 }

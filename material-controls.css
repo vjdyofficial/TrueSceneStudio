@@ -86,6 +86,58 @@ input[type="radio"]:disabled {
   box-shadow: none;
 }
 
+input.switch[type="checkbox"] {
+  appearance: none;
+  position: relative;
+  display: inline-block;
+  width: 36px;
+  height: 24px;
+  padding: 0;
+  border: 2px solid var(--md-outline);
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--md-outline) 22%, transparent);
+  vertical-align: middle;
+  cursor: pointer;
+  transition: background-color .18s, border-color .18s, box-shadow .18s;
+}
+input.switch[type="checkbox"]::before {
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  width: 12px;
+  height: 12px;
+  margin: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--md-outline);
+  transform: none;
+  transition: left .18s, top .18s, width .18s, height .18s, background-color .18s;
+}
+input.switch[type="checkbox"]:checked {
+  border-color: var(--md-primary);
+  background: var(--md-primary);
+}
+input.switch[type="checkbox"]:checked::before {
+  top: 1px;
+  left: 13px;
+  width: 18px;
+  height: 18px;
+  background: var(--md-on-primary);
+}
+input.switch[type="checkbox"]:hover {
+  box-shadow: 0 0 0 8px color-mix(in srgb, var(--md-primary) 8%, transparent);
+}
+input.switch[type="checkbox"]:focus-visible,
+input.switch[type="checkbox"]:active {
+  outline: none;
+  box-shadow: 0 0 0 10px color-mix(in srgb, var(--md-primary) 16%, transparent);
+}
+input.switch[type="checkbox"]:disabled {
+  opacity: .38;
+  cursor: default;
+  box-shadow: none;
+}
+
 input[type="color"] {
   padding: 0;
   width: 24px !important;
