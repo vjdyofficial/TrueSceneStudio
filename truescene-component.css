@@ -1,13 +1,13 @@
 :root {
-  --bg: #e7e9ef;
-  --panel: #dee4ec;
+  --bg: #d8eefd;
+  --panel: hsl(204 90% 98% / 1);
   --text: #22211f;
   --muted: #6d6a64;
   --line: #d4d1ca;
-  --accent: #3d6f8f;
+  --accent: #5c7a74;
   --tint: invert(0.5) brightness(0);
   --tintactive: invert(0.5) brightness(2);
-  --tintcolor: brightness(0) saturate(100%) invert(40%) sepia(49%) saturate(457%) hue-rotate(160deg) brightness(89%) contrast(92%);
+  --tintcolor: brightness(0) saturate(100%) invert(44%) sepia(15%) saturate(493%) hue-rotate(118deg) brightness(99%) contrast(92%);;
   --bgfrost: color-mix(in srgb, var(--bg) 87%, transparent);
   --dropdown: url("./images/mns-system/mns-dropdown-light.svg");
 
@@ -24,15 +24,15 @@
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #1e2024;
-    --panel: #20242a;
+    --bg: #021827;
+    --panel: hsl(204 90% 6% / 1);
     --text: #e6e4df;
     --muted: #9a978f;
     --line: #3a3c40;
-    --accent: #7fb0cf;
+    --accent: #74968f;
     --tint: invert(0.5) brightness(2);
     --tintactive: invert(0.5) brightness(0);
-    --tintcolor: brightness(0) saturate(100%) invert(68%) sepia(29%) saturate(448%) hue-rotate(160deg) brightness(95%) contrast(86%);
+    --tintcolor: brightness(0) saturate(100%) invert(60%) sepia(11%) saturate(614%) hue-rotate(118deg) brightness(92%) contrast(92%);;
     --bgfrost: color-mix(in srgb, var(--bg) 93%, transparent);
     --dropdown: url("./images/mns-system/mns-dropdown-dark.svg");
 
@@ -89,6 +89,7 @@ body:after {
   overflow: hidden;
   z-index: -1;
   filter: var(--tint);
+  opacity: 0.3;
 }
 
 #stage {
@@ -326,6 +327,15 @@ input[type="text"] {
     filter: var(--tintactive);
   }
 }
+
+button.on {
+  background: var(--accent);
+  color: var(--panel);
+  .tint {
+    filter: var(--tintactive);
+  }
+}
+
 .item {
   border: 1px solid var(--line);
   border-radius: 4px;
@@ -2179,7 +2189,7 @@ label {
   border-radius: 4px;
   background: rgba(0, 0, 0, 0.62);
   color: #9dff9d;
-  font: 12px/1.4 ui-monospace, Consolas, monospace;
+  font: 12px/1.4 Inconsolata, Consolas, monospace;
   white-space: nowrap;
   pointer-events: none;
   user-select: none;

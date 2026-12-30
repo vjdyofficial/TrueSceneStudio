@@ -1,14 +1,14 @@
 /* Material Design checkbox and radio on native inputs */
 :root {
-  --md-primary: #92395e;
-  --md-on-primary: #ecd8e0;
-  --md-outline: #5b6c85;
+  --md-primary: #698b19;
+  --md-on-primary: #cce986;
+  --md-outline: #465d59;
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --md-primary: #ff4c96;
-    --md-on-primary: #481a2d;
-    --md-outline: #555e6c;
+    --md-primary: #bae25a;
+    --md-on-primary: #2e3d0b;
+    --md-outline: #5c7a74;
   }
 }
 

@@ -19,9 +19,8 @@ const beforeUnloadHandler = (e) => {
 navigation.navigate = (...args) => {
   console.warn(
     "TrueScene Studio is not allowed to navigate to other websites " +
-      "since this is a standalone application. I know it was built on " +
-      "Chromium but we blocked it to prevent accessing the remote content " +
-      "especially Node Modules was enabled and loaded on this application.",
+      "since this is a standalone application. This happens becuase Node.js integration was " +
+      "enabled and we prevent accessing the remote content in the renderer, only fetch() text was allowed and not visiting web content."
   );
 };
 
