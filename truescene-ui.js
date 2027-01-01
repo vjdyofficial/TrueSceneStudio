@@ -68,3 +68,154 @@ export function colorGrading(el, send) {
   el.append(tabs, wheel, Hs.row, Ss.row, L.row, B.row, Bal.row); select('M');
   return { load(P) { for (const [k] of R) vals[k] = { h: P[`g${k}h`] || 0, s: P[`g${k}s`] || 0, l: P[`g${k}l`] || 0 }; B.set(P.gBlend ?? 0.5); Bal.set(P.gBal || 0); select(cur); } };
 }
+
+const COLOR_FILTERS = [
+  { id: 'dark-pearl', name: 'Dark Pearl', color: '#435967' },
+  { id: 'matte-bronze', name: 'Matte Bronze', color: '#795849', matte: true },
+  { id: 'venture-teal', name: 'Venture Teal', color: '#17464A' },
+  { id: 'palladium', name: 'Palladium', color: '#667680' },
+  { id: 'caramel', name: 'Caramel', color: '#B97848' },
+  { id: 'matte-caramel', name: 'Matte Caramel', color: '#9A674B', matte: true },
+  { id: 'matte-teal', name: 'Matte Teal', color: '#42686A', matte: true },
+  { id: 'leaf-green', name: 'Leaf Green', color: '#52754D' },
+  { id: 'matte-leaf', name: 'Matte Leaf', color: '#667451', matte: true },
+];
+
+export function colorFilters(el, send) {
+  const selected = [];
+  let amount = 0.65;
+  let tolerance = 24;
+  const palette = document.createElement('div');
+  palette.className = 'color-filter-palette';
+  const stack = document.createElement('ol');
+  stack.className = 'color-filter-stack';
+  const status = document.createElement('small');
+  status.className = 'color-filter-status';
+  status.textContent = 'Choose up to five presets. Similar colors are matched while brightness is preserved; filters apply from top to bottom.';
+  const strength = document.createElement('label');
+  strength.className = 'color-filter-strength';
+  strength.innerHTML = '<span>Strength <output>65%</output></span><input type="range" min="0" max="100" value="65">';
+  const strengthRange = strength.querySelector('input');
+  const strengthOutput = strength.querySelector('output');
+  const matchRange = document.createElement('label');
+  matchRange.className = 'color-filter-strength';
+  matchRange.innerHTML = '<span>Match tolerance <output>24</output></span><input type="range" min="4" max="60" step="1" value="24">';
+  const toleranceRange = matchRange.querySelector('input');
+  const toleranceOutput = matchRange.querySelector('output');
+  const clear = document.createElement('button');
+  clear.type = 'button';
+  clear.className = 'color-filter-clear';
+  clear.textContent = 'Clear filters';
+
+  function emit() {
+    const presets = selected.map(id => COLOR_FILTERS.find(preset => preset.id === id));
+    send({
+      colorFilters: [...selected],
+      colorFilterData: presets.flatMap(preset => {
+        const rgb = preset.color.match(/[A-Fa-f0-9]{2}/g).map(value => parseInt(value, 16) / 255);
+        return [...rgb, preset.matte ? 1 : 0];
+      }),
+      colorFilterAmount: amount,
+      colorFilterTolerance: tolerance,
+    });
+  }
+
+  function render() {
+    palette.replaceChildren();
+    for (const preset of COLOR_FILTERS) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'color-filter-preset';
+      button.setAttribute('aria-pressed', String(selected.includes(preset.id)));
+      button.title = selected.includes(preset.id) ? `Remove ${preset.name}` : `Use ${preset.name}`;
+      const swatch = document.createElement('i');
+      swatch.style.backgroundColor = preset.color;
+      const name = document.createElement('span');
+      name.textContent = preset.name;
+      button.append(swatch, name);
+      button.onclick = () => {
+        const index = selected.indexOf(preset.id);
+        if (index >= 0) selected.splice(index, 1);
+        else if (selected.length < 5) selected.push(preset.id);
+        else status.textContent = 'You can use up to five filters at once.';
+        render();
+        emit();
+      };
+      palette.append(button);
+    }
+
+    stack.replaceChildren();
+    selected.forEach((id, index) => {
+      const preset = COLOR_FILTERS.find(item => item.id === id);
+      const item = document.createElement('li');
+      item.className = 'color-filter-slot';
+      const swatch = document.createElement('i');
+      swatch.style.backgroundColor = preset.color;
+      const name = document.createElement('span');
+      name.textContent = `${index + 1}. ${preset.name}`;
+      const up = document.createElement('button');
+      up.type = 'button';
+      up.textContent = '↑';
+      up.title = 'Move up';
+      up.setAttribute('aria-label', `Move ${preset.name} up`);
+      up.disabled = index === 0;
+      up.onclick = () => move(index, -1);
+      const down = document.createElement('button');
+      down.type = 'button';
+      down.textContent = '↓';
+      down.title = 'Move down';
+      down.setAttribute('aria-label', `Move ${preset.name} down`);
+      down.disabled = index === selected.length - 1;
+      down.onclick = () => move(index, 1);
+      item.append(swatch, name, up, down);
+      stack.append(item);
+    });
+    for (const button of palette.children)
+      button.classList.toggle('on', button.getAttribute('aria-pressed') === 'true');
+  }
+
+  function move(index, offset) {
+    const target = index + offset;
+    if (target < 0 || target >= selected.length) return;
+    [selected[index], selected[target]] = [selected[target], selected[index]];
+    render();
+    emit();
+  }
+
+  strengthRange.oninput = () => {
+    amount = Number(strengthRange.value) / 100;
+    strengthOutput.value = `${strengthRange.value}%`;
+    emit();
+  };
+  toleranceRange.oninput = () => {
+    tolerance = Number(toleranceRange.value);
+    toleranceOutput.value = String(tolerance);
+    emit();
+  };
+  clear.onclick = () => {
+    selected.length = 0;
+    status.textContent = 'Filters cleared.';
+    render();
+    emit();
+  };
+  el.classList.add('color-filter-controls');
+  el.append(palette, stack, strength, matchRange, clear, status);
+  render();
+
+  return {
+    load(P) {
+      const saved = Array.isArray(P.colorFilters) ? P.colorFilters : [];
+      selected.splice(0, selected.length, ...saved
+        .filter((id, index) => COLOR_FILTERS.some(preset => preset.id === id) && saved.indexOf(id) === index)
+        .slice(0, 5));
+      amount = Number.isFinite(+P.colorFilterAmount) ? Math.max(0, Math.min(1, +P.colorFilterAmount)) : 0.65;
+      tolerance = Number.isFinite(+P.colorFilterTolerance) ? Math.max(4, Math.min(60, +P.colorFilterTolerance)) : 24;
+      strengthRange.value = String(Math.round(amount * 100));
+      strengthOutput.value = `${strengthRange.value}%`;
+      toleranceRange.value = String(Math.round(tolerance));
+      toleranceOutput.value = String(Math.round(tolerance));
+      render();
+      emit();
+    },
+  };
+}

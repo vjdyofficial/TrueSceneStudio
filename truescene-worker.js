@@ -59,6 +59,10 @@ const D = {
   noiseColor: 0.5,
   gBlend: 0.5,
   gBal: 0,
+  colorFilters: [],
+  colorFilterData: [],
+  colorFilterAmount: 0.65,
+  colorFilterTolerance: 24,
   glow: 0,
   bloom: 0,
   halation: 0,
@@ -217,6 +221,7 @@ const D = {
   scale: 1,
   curves: {
     mode: "rgb",
+    enabled: { rgb: true, cmyk: false, lab: false },
     rgb: {
       master: [[0, 0], [1, 1]],
       lum: [[0, 0], [1, 1]],
@@ -386,9 +391,10 @@ const HEAD = `#version 300 es
 precision highp float;in vec2 v;out vec4 o;
 float luma(vec3 c){return dot(c,vec3(.2126,.7152,.0722));}
 `;
-const BEFORE = `uniform sampler2D uSrc;uniform vec4 uCrop;uniform mat3 uH;uniform vec2 uRes;uniform float uFov;
+const BEFORE = `uniform sampler2D uSrc;uniform vec4 uCrop,uOutputCrop;uniform mat3 uH;uniform vec2 uRes;uniform float uFov;
 void main(){
- vec3 q=uH*vec3(v*2.-1.,1.);vec2 uv=q.xy/q.z*.5+.5;
+ vec2 frameV=uOutputCrop.xy+v*uOutputCrop.zw;
+ vec3 q=uH*vec3(frameV*2.-1.,1.);vec2 uv=q.xy/q.z*.5+.5;
  vec2 aspect=vec2(uRes.x/uRes.y,1.),fovRadial=(uv-.5)*aspect/max(length(vec2(uRes.x/uRes.y,1.))*.5,1e-5);
  uv=.5+(fovRadial/(1.+clamp(uFov,-1.,1.)*.3*dot(fovRadial,fovRadial)))*max(length(vec2(uRes.x/uRes.y,1.))*.5,1e-5)/aspect;
  if(any(lessThan(uv,vec2(0)))||any(greaterThan(uv,vec2(1)))){o=vec4(0,0,0,1);return;}
@@ -398,9 +404,10 @@ const COPY = `uniform sampler2D uSrc;void main(){o=texture(uSrc,v);}`;
 // Color pass: everything that goes into a .cube export
 const COLOR = `uniform sampler2D uImg,uCurve;uniform vec4 uCrop;
 uniform float uExp,uCon,uHi,uSh,uWh,uBl,uBri,uTemp,uTint,uVib,uSat,uBlend,uBal,uRawExp,uRawHi,uRawSh,uRawGray,uRawOn;
-uniform float uCurveMode;
+uniform vec3 uCurveEnabled;
 uniform vec3 uWb;
 uniform highp sampler3D uLut;uniform float uLutN,uLutAmt;
+uniform vec4 uColorFilters[5];uniform float uColorFilterCount,uColorFilterAmount,uColorFilterTolerance;
 uniform vec3 uHsl[8],uGS,uGM,uGH,uGG,uPkA[8];uniform vec4 uGL,uPk[8];
 vec3 rgb2hsv(vec3 c){vec4 K=vec4(0.,-1./3.,2./3.,-1.);vec4 p=mix(vec4(c.bg,K.wz),vec4(c.gb,K.xy),step(c.b,c.g));
 vec4 q=mix(vec4(p.xyw,c.r),vec4(c.r,p.yzx),step(p.x,c.r));float d=q.x-min(q.w,q.y);
@@ -486,15 +493,35 @@ c *= exp2(tonalStops);
  float s=1.-smoothstep(0.,bw,Lg),hi=smoothstep(1.-bw,1.,Lg),m=max(0.,1.-s-hi);
  c+=uGS*s+uGM*m+uGH*hi+uGG+(uGL.x*s+uGL.y*m+uGL.z*hi+uGL.w)*.2;
  c=clamp(c,0.,1.);
- if(uCurveMode<.5){
+ for(int i=0;i<5;i++){
+  if(float(i)<uColorFilterCount){
+   vec4 presetColor=uColorFilters[i];
+   vec3 sourceLab=rgbToLab(c),targetLab=rgbToLab(presetColor.rgb);
+   vec3 delta=sourceLab-targetLab;
+   delta.yz*=256.;
+   delta.x*=100.;
+   float distance=length(delta);
+   float match=1.-smoothstep(uColorFilterTolerance*.55,uColorFilterTolerance,distance);
+   float strength=match*uColorFilterAmount;
+   if(strength>0.){
+    vec3 matchedLab=vec3(sourceLab.x,mix(sourceLab.yz,targetLab.yz,strength));
+    c=labToRgb(matchedLab);
+    float matte=presetColor.a*strength;
+    c=clamp(c*(1.-matte*.08)+vec3(.035*matte),0.,1.);
+   }
+  }
+ }
+ if(uCurveEnabled.x>.5){
   c=vec3(C(c.r,.125).a,C(c.g,.125).a,C(c.b,.125).a); // global curve
   float lum=luma(c);c=clamp(c+vec3(C(lum,.375).a-lum),0.,1.); // luminance curve
   c=vec3(C(c.r,.125).r,C(c.g,.125).g,C(c.b,.125).b); // R, G, B curves
- }else if(uCurveMode<1.5){
+ }
+ if(uCurveEnabled.y>.5){
   vec4 cmyk=rgbToCmyk(c);
   cmyk=vec4(C(cmyk.r,.625).r,C(cmyk.g,.625).g,C(cmyk.b,.625).b,C(cmyk.a,.625).a);
   c=cmykToRgb(cmyk);
- }else{
+ }
+ if(uCurveEnabled.z>.5){
   vec3 lab=rgbToLab(c);
   lab=vec3(C(lab.x,.875).r,C(lab.y,.875).g,C(lab.z,.875).b);
   c=labToRgb(lab);
@@ -555,7 +582,7 @@ let dxTex = null,
   dxAsp = 1; // double exposure image
 let brushTex = null,
   blankTex = null; // painted mask, and an empty 1x1 fallback
-const FX = `uniform sampler2D uSrc,uBlur,uBloomT,uHalT,uGlowT,uTexT,uDehT;uniform mat3 uH;uniform vec2 uRes;uniform vec4 uCrop;uniform float uFov;
+const FX = `uniform sampler2D uSrc,uBlur,uBloomT,uHalT,uGlowT,uTexT,uDehT;uniform mat3 uH;uniform vec2 uRes;uniform vec4 uCrop,uOutputCrop;uniform float uFov;
 uniform float uSharp,uEdge,uStructure,uGlow,uTex,uGrain,uVig,uVigRound,uDehaze,uBloom,uHal,uHalGL,uHalDst,uHalShift,uCA,uCAFall,uCABal,uCAAna,uGrainSz,uVigSz,uVigFe,uDuo,uDuoBal,uDuoCon,uHdrScape,uHdrBlend,uHdrDetail;uniform vec4 uRed[8];uniform sampler2D uDx;uniform float uPix,uDrama,uDramaCl,uDramaDe,uFog,uFogH,uFogPatch,uDxA,uDxMode,uDxAsp;uniform vec3 uDuoA,uDuoB;
 uniform vec3 uHalCol;uniform vec4 uSel[8],uSelA[8]; // sel: x,y,radius,active  adj: bright,contrast,sat,structure
 uniform sampler2D uBrush,uMbMask,uSubjectMask;uniform float uMbAmt,uMbMode,uMbMaskMode,uMbSamples,uMbAng,uMbSize,uRelOn,uRelMethod,uBrushOn,uMaskExp,uMaskCon,uMaskSat,uMaskTemp,uMaskShow,uSubjectMaskOn,uSubjectMaskShow,uSubjectExp,uSubjectCon,uSubjectSat,uSubjectTemp,uBackgroundExp,uBackgroundCon,uBackgroundSat,uBackgroundTemp;uniform vec4 uRel1,uRel2,uRel3,uRelAmbient;uniform vec3 uRel1Color,uRel2Color,uRel3Color,uRelAmbientColor;uniform vec2 uRelCenter,uRelP1,uRelP2,uRelP3;uniform vec4 uGradOn,uGradInvert,uGradShow,uGradShape,uGradP1,uGradP2,uGradP3,uGradP4,uGradA1,uGradA2,uGradA3,uGradA4;uniform vec2 uMbC;
@@ -606,7 +633,8 @@ float relightCenterField(vec2 uv,vec2 center,vec2 aspect,float radius,float soft
  return 1.-smoothstep(max(0.,range-edge),range,dist);
 }
 void main(){
- vec3 q=uH*vec3(v*2.-1.,1.);vec2 uv=q.xy/q.z*.5+.5;
+ vec2 frameV=uOutputCrop.xy+v*uOutputCrop.zw;
+ vec3 q=uH*vec3(frameV*2.-1.,1.);vec2 uv=q.xy/q.z*.5+.5;
  vec2 fovAspect=vec2(uRes.x/uRes.y,1.),fovRadial=(uv-.5)*fovAspect/max(length(vec2(uRes.x/uRes.y,1.))*.5,1e-5);
  uv=.5+(fovRadial/(1.+clamp(uFov,-1.,1.)*.3*dot(fovRadial,fovRadial)))*max(length(vec2(uRes.x/uRes.y,1.))*.5,1e-5)/fovAspect;
  if(any(lessThan(uv,vec2(0)))||any(greaterThan(uv,vec2(1)))){o=vec4(0,0,0,1);return;}
@@ -795,7 +823,7 @@ void main(){
   float hueShift=uHue+uHueRed*redMask+uHueGreen*greenMask+uHueBlue*blueMask;
   hsv.x=fract(hsv.x+hueShift/360.);
   vec3 processed=hsvToRgb(hsv);
-  o=vec4(clamp(mix(original,processed,clamp(uStrength,0.,1.)),0.,1.),1.);
+  o=vec4(clamp(mix(original,processed,clamp(uStrength,0.,1.)),0.,1.),texture(uSrc,v).a);
 }`;
 // Soft proof: treat the rendered result as sRGB, convert to the output profile with
 // relative colorimetric intent, clip to that profile's gamut, then convert back
@@ -849,7 +877,7 @@ void main(){
   vec3 e=dstEncode(d);                    // output profile encoding
   vec3 back=uDstToXYZ*dstDecode(e);       // output profile -> XYZ (D65)
   vec3 disp=uXYZToSrc*back;               // XYZ -> sRGB display
-  o=vec4(srgbEncode(clamp(disp,0.,1.)),1.);}`;
+  o=vec4(srgbEncode(clamp(disp,0.,1.)),texture(uSrc,v).a);}`;
 // Snapshot downsample: averages an 8x8 footprint so scope/histogram data is not
 // point-sampled from a multi-megapixel unproofed texture.
 const DOWN = `uniform sampler2D uSrc;uniform vec2 uSrcRes,uStep;
@@ -1030,8 +1058,9 @@ async function captureBeforeBitmap(size) {
     { uSrc: imgTex },
     {
       uCrop: cropCut,
+      uOutputCrop: outputCropUV(),
       uH: perspective(),
-      uRes: [w, h],
+      uRes: [Math.max(1, Math.round(imgW * S)), Math.max(1, Math.round(imgH * S))],
       uFov: P.fovOn ? P.fov : 0,
     },
   );
@@ -1163,12 +1192,28 @@ function mergeCurveState(current, incoming) {
   const lab = { ...current.lab };
   for (const key of ["l", "a", "b"])
     if (Array.isArray(value.lab?.[key])) lab[key] = value.lab[key];
+  const mode = ["rgb", "cmyk", "lab"].includes(value.mode)
+    ? value.mode
+    : hasLegacyRgb
+      ? "rgb"
+      : current.mode || "rgb";
+  const enabled = {
+    rgb: current.enabled?.rgb ?? current.mode === "rgb",
+    cmyk: current.enabled?.cmyk ?? current.mode === "cmyk",
+    lab: current.enabled?.lab ?? current.mode === "lab",
+  };
+  if (value.enabled && typeof value.enabled === "object") {
+    for (const space of ["rgb", "cmyk", "lab"])
+      if (typeof value.enabled[space] === "boolean")
+        enabled[space] = value.enabled[space];
+  } else if (["rgb", "cmyk", "lab"].includes(value.mode) || hasLegacyRgb) {
+    enabled.rgb = mode === "rgb";
+    enabled.cmyk = mode === "cmyk";
+    enabled.lab = mode === "lab";
+  }
   return {
-    mode: ["rgb", "cmyk", "lab"].includes(value.mode)
-      ? value.mode
-      : hasLegacyRgb
-        ? "rgb"
-        : current.mode || "rgb",
+    mode,
+    enabled,
     rgb,
     cmyk,
     lab,
@@ -1189,6 +1234,14 @@ const hueRGB = (h) =>
 function colorUniforms(includeRaw = true) {
   // uCrop = left, bottom, and the cut-off width and height (all zero = whole image)
   const pk = P.picks || [];
+  const filterData = Array.isArray(P.colorFilterData) ? P.colorFilterData : [];
+  const filterCount = Math.min(
+    5,
+    Array.isArray(P.colorFilters) ? P.colorFilters.length : 0,
+    Math.floor(filterData.length / 4),
+  );
+  const filterAmount = Number(P.colorFilterAmount);
+  const filterTolerance = Number(P.colorFilterTolerance);
   const hsl = [],
     G = {},
     R = ["S", "M", "H", "G"];
@@ -1220,7 +1273,11 @@ function colorUniforms(includeRaw = true) {
     uSat: P.saturation,
     uBlend: P.gBlend,
     uBal: P.gBal,
-    uCurveMode: ({ rgb: 0, cmyk: 1, lab: 2 })[P.curves?.mode] ?? 0,
+    uCurveEnabled: [
+      P.curves?.enabled?.rgb ? 1 : 0,
+      P.curves?.enabled?.cmyk ? 1 : 0,
+      P.curves?.enabled?.lab ? 1 : 0,
+    ],
     // ISO and shutter speed are changes in stops, so they add to the exposure compensation
     uRawExp: includeRaw ? (P.rawExposureComp || 0) + (P.rawIsoComp || 0) + (P.rawShutterComp || 0) : 0,
     uRawHi: includeRaw ? P.rawHighlightsComp || 0 : 0,
@@ -1232,6 +1289,21 @@ function colorUniforms(includeRaw = true) {
     uGL: R.map((r) => P[`g${r}l`] || 0),
     uLutN: lutN,
     uLutAmt: lutOn ? P.lutAmt : 0,
+    uColorFilters: {
+      v4: Array.from({ length: 5 }, (_, i) =>
+        Array.from({ length: 4 }, (_, j) => {
+          const value = Number(filterData[i * 4 + j]);
+          return Number.isFinite(value) ? value : 0;
+        }),
+      ).flat(),
+    },
+    uColorFilterCount: filterCount,
+    uColorFilterAmount: Number.isFinite(filterAmount)
+      ? Math.max(0, Math.min(1, filterAmount))
+      : 0,
+    uColorFilterTolerance: Number.isFinite(filterTolerance)
+      ? Math.max(4, Math.min(60, filterTolerance))
+      : 24,
     uPk: v4(pk, (p) => [p.hue, 0, 0, 1]),
     uPkA: Array.from({ length: 8 }, (_, i) =>
       pk[i] ? [pk[i].h, pk[i].s, pk[i].l] : [0, 0, 0],
@@ -1526,6 +1598,7 @@ function render() {
     {
       uH: perspective(),
       uCrop: cropCut,
+      uOutputCrop: outputCropUV(),
       uRes: [T.full.w, T.full.h],
       uFov: P.fovOn ? P.fov : 0,
       uGrainSz: 1 + P.grainSize * 3,
@@ -1721,8 +1794,8 @@ function request() {
         render();
         postMessage({
           type: "rendered",
-          width: imgW,
-          height: imgH,
+          width: outputDimensions()[0],
+          height: outputDimensions()[1],
           sourceWidth: srcW,
           sourceHeight: srcH,
           previewScale: S,
@@ -1868,64 +1941,71 @@ function ensureLmcTarget() {
   }
   return T.lmc;
 }
+function outputCrop() {
+  if (!Array.isArray(P.crop) || P.crop.length !== 4) return [0, 0, 1, 1];
+  const values = P.crop.map(Number);
+  if (!values.every(Number.isFinite)) return [0, 0, 1, 1];
+  const x = Math.max(0, Math.min(1, values[0]));
+  const y = Math.max(0, Math.min(1, values[1]));
+  const w = Math.max(0, Math.min(1 - x, values[2]));
+  const h = Math.max(0, Math.min(1 - y, values[3]));
+  return w > 0 && h > 0 ? [x, y, w, h] : [0, 0, 1, 1];
+}
+function outputDimensions(scale = 1) {
+  const [, , w, h] = outputCrop();
+  return [
+    Math.max(1, Math.round(imgW * w * scale)),
+    Math.max(1, Math.round(imgH * h * scale)),
+  ];
+}
+function outputCropUV() {
+  const [x, y, w, h] = outputCrop();
+  return [x, 1 - y - h, w, h];
+}
+function reportDimensions() {
+  const [width, height] = outputDimensions();
+  postMessage({ type: "dimensions", width, height, sourceWidth: srcW, sourceHeight: srcH });
+}
+function applyCrop() {
+  if (!img) return;
+  const [w, h] = outputDimensions(S);
+  if (cv.width !== w) cv.width = w;
+  if (cv.height !== h) cv.height = h;
+  freeProofRT();
+  free(T.lmc);
+  T.lmc = null;
+  reportDimensions();
+}
 function setScale(k) {
   if (!img || k === S) return;
   S = k;
-  const w = Math.max(1, Math.round(imgW * S)),
-    h = Math.max(1, Math.round(imgH * S));
+  const [w, h] = outputDimensions(S);
   if (cv.width !== w) cv.width = w;
   if (cv.height !== h) cv.height = h;
   freeProofRT();
   buildTargets();
   request();
 }
-// crop = [x, y, w, h] from the top left; everything after the first pass sees the cropped photo
+// Crop the final composite while retaining full-frame coordinates throughout rendering.
 let srcW = 1,
-  srcH = 1,
-  cropCut = [0, 0, 0, 0];
-function applyCrop() {
-  const [x, y, w, h] = P.crop || [0, 0, 1, 1];
-  cropCut = [x, 1 - y - h, 1 - w, 1 - h];
-  const W = Math.max(1, Math.round(srcW * w)),
-    H = Math.max(1, Math.round(srcH * h));
-  if (!img || (W === imgW && H === imgH)) return;
-  imgW = W;
-  imgH = H;
-  cv.width = Math.max(1, Math.round(imgW * S));
-  cv.height = Math.max(1, Math.round(imgH * S));
-  freeProofRT();
-  buildTargets();
-  postMessage({
-    type: "dimensions",
-    width: imgW,
-    height: imgH,
-    sourceWidth: srcW,
-    sourceHeight: srcH,
-  });
-}
+  srcH = 1;
+const cropCut = [0, 0, 0, 0];
 function resize(w, h) {
   srcW = w;
   srcH = h;
-  cropCut = [0, 0, 0, 0];
   // canvas + render targets for a new photo
   imgW = w;
   imgH = h;
   S = Math.min(1, PREVIEW_MAX / Math.max(imgW, imgH));
-  cv.width = Math.max(1, Math.round(w * S));
-  cv.height = Math.max(1, Math.round(h * S));
   hasMask = false;
   hasSubjectMask = false;
   img = true;
+  const [displayWidth, displayHeight] = outputDimensions(S);
+  cv.width = displayWidth;
+  cv.height = displayHeight;
   freeProofRT();
   buildTargets();
-  applyCrop();
-  postMessage({
-    type: "dimensions",
-    width: imgW,
-    height: imgH,
-    sourceWidth: srcW,
-    sourceHeight: srcH,
-  });
+  reportDimensions();
   editing();
 }
 let holding = false; // true while a slider, wheel or curve is held down
@@ -2324,8 +2404,8 @@ const handle = async ({ data: m }) => {
         type: "snapshot",
         id: m.id,
         bitmap,
-        fullW: imgW,
-        fullH: imgH,
+        fullW: outputDimensions()[0],
+        fullH: outputDimensions()[1],
       };
       const transfer = [bitmap];
       if (m.before) {
@@ -2340,7 +2420,6 @@ const handle = async ({ data: m }) => {
       hasMask = hasSubjectMask = false;
       imgW = imgH = 0;
       srcW = srcH = 1;
-      cropCut = [0, 0, 0, 0];
       freeProofRT();
       Object.values(T).forEach(free);
       T = {};
@@ -2361,7 +2440,7 @@ const handle = async ({ data: m }) => {
         P.curves = mergeCurveState(previousCurves, m.params.curves);
         updateCurve();
       }
-      if (img) applyCrop();
+      if (Object.hasOwn(m.params, "crop")) applyCrop();
       editing();
     } else if (m.type === "lmcEffects") {
       const effects = m.effects || {};

@@ -224,6 +224,7 @@ const PANELS = {
   Color: [['temp','Temperature'],['tint','Tint'],['vibrance','Vibrance'],['saturation','Saturation'],['lutAmt','LUT amount',0,1,1]],
   'Color Equalizer': [],   // built by colorMixer() in truescene-ui.js
   'Color Grading': [],     // built by colorGrading() in truescene-ui.js
+  'Color Filter': [],      // built by colorFilters() in truescene-ui.js
   Selective: [],
   Detail: [['sharpen','Sharpen / blur',-1,1],['sharpenEdges','Sharpen edges',0,1],['structure','Structure',0,1]],
   Effects: [
@@ -301,7 +302,7 @@ const setEditorEnabled = enabled => {
 setEditorEnabled(false);
 window.addEventListener('truescene:file', ({ detail }) => setEditorEnabled(!!detail?.open));
 // category icons that differ from the category name
-const ICONS = { 'Brush mask': 'brush', 'Motion blur': 'motion_photos_on', 'Gradient Map': 'gradient_map', 'Gradient mask': 'gradient_mask', 'Double exposure': 'camera_roll', 'Color Palette': 'style', Relight: 'relight', 'HDR Scape': 'hdrscape', 'Field of view': 'fieldofview' };
+const ICONS = { 'Brush mask': 'brush', 'Motion blur': 'motion_photos_on', 'Gradient Map': 'gradient_map', 'Gradient mask': 'gradient_mask', 'Double exposure': 'camera_roll', 'Color Palette': 'style', 'Color Filter': 'style', Relight: 'relight', 'HDR Scape': 'hdrscape', 'Field of view': 'fieldofview' };
 for (const [title, p] of Object.entries(PANELS)) {
   const d = document.createElement('details'); d.open = title === 'Basic';
   d.innerHTML = `<summary>
@@ -716,11 +717,15 @@ document.getElementById('jpg').onclick = () => worker.postMessage({ type: 'expor
 <script type="module">
 import { exports, connect, snapshot, parseCube } from './truescene-export.js';
 import { drawScopes, drawCIE } from './truescene-scopes.js';
-import { colorMixer, colorGrading } from './truescene-ui.js';
+import { colorMixer, colorGrading, colorFilters } from './truescene-ui.js';
 import { curveEditor } from './truescene-curves.js';
 import { pickFont } from './truescene-font.js';
 import { extractPalette, customPalette } from './truescene-palette.js';
 import { createPerspectiveTransform } from './truescene-perspective.js';
+const ipcRenderer = window.require?.('electron')?.ipcRenderer;
+ipcRenderer?.on('CloseWindowConfirm', () => {
+  ipcRenderer.invoke('CloseWindowConfirm').catch(error => notify('app', 'error', `Close confirmation failed: ${error.message}`));
+});
 window.truescenePerspectiveTransform = createPerspectiveTransform;
 const loaders = [];
 const PALETTE_PREFS = 'truescene.palette';
@@ -845,13 +850,13 @@ window.addEventListener('truescene:status', ({ detail }) => {
     if (detail.state === 'done' && palettePrefs.enabled) refreshPalette();
   }
 });
-// Curves panel goes right after Color Grading
+// Curves follows Color Filter so the filter is rendered after grading and before curves.
 const curvesPanel = document.createElement('details'); curvesPanel.innerHTML = '<summary><img src="icons/monosource/curves.svg" class="tint details_icon"><span>Curves</span></summary>';
-box['Color Grading'].parentNode.after(curvesPanel);
+box['Color Filter'].parentNode.after(curvesPanel);
 const curvesBody = document.createElement('div'); curvesPanel.append(curvesBody); // editor fills its own container, so the summary stays
 const curveView = curveEditor(curvesBody, send);
 loaders.push(curveView);
-for (const [title, build] of [['Color Equalizer', colorMixer], ['Color Grading', colorGrading]]) {
+for (const [title, build] of [['Color Equalizer', colorMixer], ['Color Grading', colorGrading], ['Color Filter', colorFilters]]) {
   const el = document.createElement('div'); box[title].before(el); loaders.push(build(el, send)); // picked colors stay listed below
 }
 

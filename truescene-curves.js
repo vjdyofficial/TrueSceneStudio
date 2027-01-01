@@ -10,6 +10,7 @@ const CHANNELS = {
 const identity = () => [[0, 0], [1, 1]];
 const DEFAULT = () => ({
   mode: 'rgb',
+  enabled: { rgb: true, cmyk: false, lab: false },
   rgb: { master: identity(), lum: identity(), r: identity(), g: identity(), b: identity() },
   cmyk: { c: identity(), m: identity(), y: identity(), k: identity() },
   lab: { l: identity(), a: identity(), b: identity() },
@@ -20,7 +21,14 @@ const normalize = value => {
   const defaults = DEFAULT();
   const source = value && typeof value === 'object' ? value : {};
   const legacyRgb = source.rgb || source;
-  const out = { mode: ['rgb', 'cmyk', 'lab'].includes(source.mode) ? source.mode : 'rgb' };
+  const mode = ['rgb', 'cmyk', 'lab'].includes(source.mode) ? source.mode : 'rgb';
+  const enabled = source.enabled && typeof source.enabled === 'object'
+    ? Object.fromEntries(['rgb', 'cmyk', 'lab'].map(space => [
+      space,
+      typeof source.enabled[space] === 'boolean' ? source.enabled[space] : space === mode,
+    ]))
+    : { rgb: mode === 'rgb', cmyk: mode === 'cmyk', lab: mode === 'lab' };
+  const out = { mode, enabled };
   for (const space of Object.keys(CHANNELS)) {
     const values = space === 'rgb' ? legacyRgb : source[space];
     out[space] = {};
@@ -68,9 +76,13 @@ export function curveEditor(el, send) {
   const list = () => curves[space][ch];
 
   el.innerHTML = `
-    <div class="tabs curve-spaces">${[['rgb', 'RGB'], ['cmyk', 'CMYK'], ['lab', 'LAB']].map(([k, n]) => `<button data-space="${k}">${n}</button>`).join('')}</div>
+    <div class="tabs curve-spaces">${[['rgb', 'RGB'], ['cmyk', 'CMYK'], ['lab', 'LAB']].map(([k, n]) => `
+      <div class="curve-space-option">
+        <button type="button" data-space="${k}">${n}</button>
+        <label title="Apply ${n} curves"><input type="checkbox" data-enable="${k}" aria-label="Apply ${n} curves"><span>On</span></label>
+      </div>`).join('')}</div>
     <div class="tabs curve-channels"></div>
-    <p class="curve-mode-note" style="color:var(--muted);font-size:11px;margin:4px 0">Only the selected color-space curves are applied.</p>
+    <p class="curve-mode-note" style="color:var(--muted);font-size:11px;margin:4px 0">Curve Spectrum: enabled spaces apply in RGB, CMYK, then Lab order.</p>
     <svg class="curve" viewBox="0 0 256 256" tabindex="0" aria-label="Curve graph with histogram"
       style="width:100%;aspect-ratio:1;display:block;background:#111;border-radius:6px;touch-action:none;cursor:crosshair;color:var(--muted)"></svg>
     <div class="row"><span>Input</span><input class="num in" type="number" min="0" max="255" step="1" disabled></div>
@@ -88,8 +100,16 @@ export function curveEditor(el, send) {
       button.classList.toggle('on', button.dataset.ch === ch);
       button.onclick = () => { ch = button.dataset.ch; sel = -1; draw(); };
     });
-    el.querySelectorAll('.curve-spaces button').forEach(button => {
+    el.querySelectorAll('.curve-space-option').forEach(option => {
+      const button = option.querySelector('[data-space]');
+      const toggle = option.querySelector('[data-enable]');
       button.classList.toggle('on', button.dataset.space === space);
+      button.setAttribute('aria-pressed', String(button.dataset.space === space));
+      toggle.checked = curves.enabled[button.dataset.space];
+      toggle.onchange = () => {
+        curves.enabled[button.dataset.space] = toggle.checked;
+        commit();
+      };
       button.onclick = () => {
         space = button.dataset.space;
         ch = CHANNELS[space][0][0];

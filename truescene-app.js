@@ -673,7 +673,6 @@ export function start(worker) {
           ...source,
           name: file.name,
           mimeType: file.type,
-          maskModel: window.truesceneSettings?.maskModel,
         });
       } catch (error) {
         window.notify?.("app", "error", `Could not open AI Erase: ${error.message}`);

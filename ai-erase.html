@@ -22,7 +22,7 @@
     <aside class="ai-tools-panel">
       <section class="ai-panel-section">
         <h2>Selection</h2>
-        <button type="button" id="detectSubject">Detect Main Subject</button>
+        <button type="button" id="detectSubject">Detect Main Subject (ONNX)</button>
         <div class="ai-tool-group">
           <button type="button" id="paintMode" aria-pressed="true">Brush</button>
           <button type="button" id="eraseMode" aria-pressed="false">Erase Mask</button>
@@ -79,7 +79,7 @@
       <section class="ai-panel-section">
         <h2>Inpainting</h2>
         <div class="ai-model-name">
-          <strong>Local ONNX model</strong>
+          <strong>Local ONNX inpainting model</strong>
           <small id="modelPath">No model selected</small>
         </div>
         <button type="button" id="chooseModel">Choose ONNX Model…</button>
@@ -95,7 +95,7 @@
           <option value="zero-255">0 to 255</option>
         </select>
         <small class="ai-model-contract">
-          Compatible models use float32 NCHW RGB and mask inputs ([1,3,H,W] and [1,1,H,W]) plus a matching RGB output. Mask 1 means remove. The image is zeroed under the mask before inference; choose the documented input and output ranges. Fixed-size models are tiled locally.
+          Subject detection uses the bundled RTMDet ONNX model. Removal uses a separate compatible inpainting ONNX model with float32 NCHW RGB and mask inputs ([1,3,H,W] and [1,1,H,W]) plus a matching RGB output. Mask 1 means remove. The image is zeroed under the mask before inference; choose the documented input and output ranges. Fixed-size models are tiled locally.
         </small>
       </section>
       <div id="modelNotice" class="ai-notice" role="status">

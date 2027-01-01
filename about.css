@@ -40,6 +40,12 @@ h4 {
   flex-direction: column;
 }
 
+.credits-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+  gap: 12px;
+}
+
 .splash-image {
   background-image: url("./images/welcome.svg");
   background-size: cover;

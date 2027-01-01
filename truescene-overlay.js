@@ -163,7 +163,8 @@ export function start({
 
     const perspectiveActive = ['perspX', 'perspY', 'perspZ', 'horizontal', 'vertical', 'rotate', 'skew']
       .some(key => Math.abs(Number(state?.[key]) || 0) > 1e-5)
-      || (Number.isFinite(state?.scale) && Math.abs(state.scale - 1) > 1e-5);
+      || (Number.isFinite(state?.scale) && Math.abs(state.scale - 1) > 1e-5)
+      || (state?.fovOn && Math.abs(Number(state?.fov) || 0) > 1e-5);
     if (perspectiveActive) {
       ctx.save();
       ctx.beginPath();

@@ -16,6 +16,7 @@ const { Worker: WorkerThread } = require("worker_threads");
 const sharp = require("sharp");
 const fs = require("fs");
 const fsp = require("fs").promises;
+const { PhotoBridge } = require("./photo-bridge-server");
 
 app.setAppUserModelId("app.vjdyofficial.media.truescene");
 
@@ -543,6 +544,8 @@ ipcMain.handle("truescene:choose-export-dir", async (e) => {
 let mainWindow;
 let mainWindowMenu = null;
 let exportQueueWindow = null;
+let photoBridgeWindow = null;
+const photoBridge = new PhotoBridge();
 let settingsWindow = null;
 let presetManagerWindow = null;
 let settingsWindowSection = "preview";
@@ -655,6 +658,96 @@ function createUtilityWindow({ title, file, width, height, minWidth, minHeight }
   });
   return win;
 }
+
+function openPhotoBridgeWindow() {
+  if (photoBridgeWindow && !photoBridgeWindow.isDestroyed()) {
+    photoBridgeWindow.show();
+    photoBridgeWindow.focus();
+    return;
+  }
+
+  const bounds = settings.photoBridgeBounds || {};
+  const win = new BrowserWindow({
+    title: "Photo Bridge — TrueScene Studio",
+    width: bounds.width || 1000,
+    height: bounds.height || 640,
+    ...visibleBounds(bounds),
+    minWidth: 600,
+    minHeight: 400,
+    parent: mainWindow,
+    minimizable: false,
+    show: false,
+    backgroundColor: nativeTheme.shouldUseDarkColors ? "#1e2024" : "#e4e4e4",
+    titleBarStyle: "hidden",
+    titleBarOverlay: {
+      symbolColor: nativeTheme.shouldUseDarkColors ? "#ffffff" : "#000000",
+      color: "#00000000",
+      height: 34,
+    },
+    icon: path.join(__dirname, "icon.png"),
+    autoHideMenuBar: true,
+    webPreferences: {
+      contextIsolation: false,
+      nodeIntegration: true,
+      devTools: !app.isPackaged,
+    },
+  });
+  photoBridgeWindow = win;
+  guardUtilityWindow(win);
+  win.loadFile(path.join(__dirname, "photo-bridge.html"));
+  win.once("ready-to-show", () => {
+    if (!win.isDestroyed()) win.show();
+  });
+  let saveTimer;
+  const saveBounds = () => {
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(() => {
+      if (win.isDestroyed() || win.isMaximized()) return;
+      settings.photoBridgeBounds = win.getBounds();
+      saveSettings(settings);
+    }, 300);
+  };
+  win.on("moved", saveBounds);
+  win.on("resized", saveBounds);
+  win.on("closed", () => {
+    clearTimeout(saveTimer);
+    if (photoBridgeWindow === win) photoBridgeWindow = null;
+  });
+}
+
+function assertPhotoBridgeWindow(event) {
+  if (event.sender !== photoBridgeWindow?.webContents)
+    throw new Error("Only the Photo Bridge window can control the server.");
+}
+
+ipcMain.handle("photo-bridge:get-status", (event) => {
+  assertPhotoBridgeWindow(event);
+  return photoBridge.getStatus();
+});
+
+ipcMain.handle("photo-bridge:start", (event) => {
+  assertPhotoBridgeWindow(event);
+  return photoBridge.start();
+});
+
+ipcMain.handle("photo-bridge:stop", (event) => {
+  assertPhotoBridgeWindow(event);
+  return photoBridge.stop();
+});
+
+photoBridge.on("photo-received", (transfers) => {
+  if (photoBridgeWindow && !photoBridgeWindow.isDestroyed())
+    photoBridgeWindow.webContents.send(
+      "photo-bridge:transfers-updated",
+      transfers,
+    );
+});
+
+app.on("before-quit", () => {
+  photoBridge.stop().catch((error) => {
+    console.error("Could not shut down Photo Bridge cleanly:", error);
+  });
+});
 
 ipcMain.handle("truescene:open-settings-window", (event, section) => {
   if (event.sender !== mainWindow?.webContents)
@@ -969,27 +1062,40 @@ ipcMain.handle("truescene:confirm", async (event, options = {}) => {
   return result.response === 1;
 });
 
+let closeWindowConfirmActive = false;
 async function CloseWindowConfirm() {
-  const result = await dialog.showMessageBox(mainWindow || null, {
-    type: "question",
-    buttons: ["Cancel", "Exit only", "Close File and Exit", "Restart"],
-    defaultId: 1,
-    cancelId: 0,
-    title: "TrueScene Studio",
-    message: "What are you going to do?",
-    detail: "Your adjustments will be saved to go back for later and sooner.",
-  });
+  if (closeWindowConfirmActive) return;
+  closeWindowConfirmActive = true;
+  try {
+    const result = await dialog.showMessageBox(mainWindow || null, {
+      type: "question",
+      buttons: ["Cancel", "Exit only", "Close File and Exit", "Restart"],
+      defaultId: 1,
+      cancelId: 0,
+      title: "TrueScene Studio",
+      message: "What are you going to do?",
+      detail: "Your adjustments will be saved to go back for later and sooner.",
+    });
 
-  if (result.response === 1) {
-    app.exit(0);
-  } else if (result.response === 2) {
-    mainWindow?.webContents.send("removeprevious");
-    app.exit(0);
-  } else if (result.response === 3) {
-    app.relaunch();
-    app.exit(0);
+    if (result.response === 1) {
+      app.exit(0);
+    } else if (result.response === 2) {
+      mainWindow?.webContents.send("removeprevious");
+      app.exit(0);
+    } else if (result.response === 3) {
+      app.relaunch();
+      app.exit(0);
+    }
+  } finally {
+    closeWindowConfirmActive = false;
   }
 }
+
+ipcMain.handle("CloseWindowConfirm", (event) => {
+  if (event.sender !== mainWindow?.webContents)
+    throw new Error("Only the main window can request the close confirmation.");
+  return CloseWindowConfirm();
+});
 
 // App theme: 'system' | 'light' | 'dark'
 ipcMain.on("truescene:theme", (_e, theme) => {
@@ -1014,6 +1120,77 @@ ipcMain.handle("truescene:webgl-fatal", async (event) => {
   }
 });
 
+function assertMainPrintWindow(event) {
+  if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents)
+    throw new Error("Only the editor can access printers.");
+}
+
+ipcMain.handle("truescene:printers", async (event) => {
+  assertMainPrintWindow(event);
+  const printers = await event.sender.getPrintersAsync();
+  return printers.map((printer) => ({
+    name: printer.name,
+    displayName: printer.displayName,
+    description: printer.description,
+    isDefault:
+      printer.options?.["printer-is-default"] === true ||
+      printer.options?.["printer-is-default"] === "true",
+  }));
+});
+
+ipcMain.handle("truescene:print", async (event, settings = {}) => {
+  assertMainPrintWindow(event);
+  const deviceName =
+    typeof settings.deviceName === "string" ? settings.deviceName.trim() : "";
+  if (!deviceName) throw new Error("Choose a printer before printing.");
+  const printers = await event.sender.getPrintersAsync();
+  if (!printers.some((printer) => printer.name === deviceName))
+    throw new Error("The selected printer is no longer available.");
+
+  const widthMm = Number(settings.widthMm);
+  const heightMm = Number(settings.heightMm);
+  const copies = Number(settings.copies);
+  const dpi = Number(settings.dpi);
+  const duplexMode = settings.duplexMode;
+  if (
+    !Number.isFinite(widthMm) ||
+    !Number.isFinite(heightMm) ||
+    widthMm < 50 ||
+    widthMm > 2000 ||
+    heightMm < 50 ||
+    heightMm > 2000
+  )
+    throw new Error("The selected paper size is invalid.");
+  if (!Number.isInteger(copies) || copies < 1 || copies > 99)
+    throw new Error("Copies must be between 1 and 99.");
+  if (![300, 600, 1200].includes(dpi))
+    throw new Error("Choose a supported print resolution.");
+  if (!["simplex", "shortEdge", "longEdge"].includes(duplexMode))
+    throw new Error("Choose a supported duplex mode.");
+
+  return new Promise((resolve, reject) => {
+    event.sender.print(
+      {
+        silent: true,
+        printBackground: true,
+        deviceName,
+        color: settings.color !== false,
+        landscape: settings.landscape === true,
+        copies,
+        collate: settings.collate !== false,
+        duplexMode,
+        dpi: { horizontal: dpi, vertical: dpi },
+        pageSize: { width: Math.round(widthMm * 1000), height: Math.round(heightMm * 1000) },
+        margins: { marginType: "none" },
+      },
+      (success, failureReason) => {
+        if (success) resolve({ sent: true });
+        else reject(new Error(failureReason || "The printer rejected the job."));
+      },
+    );
+  });
+});
+
 // Export .cube
 ipcMain.handle("truescene:export-cube", async (e, { name, text }) => {
   const win = BrowserWindow.fromWebContents(e.sender);
@@ -1025,6 +1202,110 @@ ipcMain.handle("truescene:export-cube", async (e, { name, text }) => {
   if (canceled) return null;
   await fs.promises.writeFile(filePath, text, "utf8");
   return filePath;
+});
+
+const resolveLutDirectory = path.join(
+  process.env.ProgramData || "C:\\ProgramData",
+  "Blackmagic Design",
+  "DaVinci Resolve",
+  "Support",
+  "LUT",
+  "TrueScene Studio",
+);
+const resolveLutRoot = path.dirname(resolveLutDirectory);
+const resolveExecutable = path.join(
+  process.env.ProgramFiles || "C:\\Program Files",
+  "Blackmagic Design",
+  "DaVinci Resolve",
+  "Resolve.exe",
+);
+
+ipcMain.handle("truescene:export-resolve-lut", async (event, { name, text }) => {
+  if (event.sender !== mainWindow?.webContents)
+    throw new Error("Only the editor can export LUTs to DaVinci Resolve.");
+  if (typeof text !== "string" || Buffer.byteLength(text, "utf8") > 16 * 1024 * 1024)
+    throw new Error("Invalid LUT data.");
+
+  const sizeMatch = text.match(/^LUT_3D_SIZE\s+(\d+)\s*$/m);
+  const size = Number(sizeMatch?.[1]);
+  const entries = text.split(/\r?\n/).filter((line) => {
+    const values = line.trim().split(/\s+/);
+    return values.length === 3 && values.every((value) => Number.isFinite(Number(value)));
+  });
+  if (size < 2 || size > 128 || entries.length !== size ** 3)
+    throw new Error("The exported LUT is incomplete or invalid.");
+
+  try {
+    const [directoryInfo, executableInfo] = await Promise.all([
+      fs.promises.stat(resolveLutRoot),
+      fs.promises.stat(resolveExecutable),
+    ]);
+    if (!directoryInfo.isDirectory() || !executableInfo.isFile())
+      throw Object.assign(new Error("DaVinci Resolve was not found."), {
+        code: "ENOENT",
+      });
+    await fs.promises.mkdir(resolveLutDirectory, { recursive: true });
+  } catch (error) {
+    if (error.code !== "ENOENT" && error.code !== "ENOTDIR") throw error;
+    const message =
+      "DaVinci Resolve is not installed on this system. Please download DaVinci Resolve on the official Blackmagic website.";
+    const result = await dialog.showMessageBox(mainWindow, {
+      type: "warning",
+      title: "DaVinci Resolve not found",
+      message,
+      detail:
+        "Install DaVinci Resolve, then export the LUT again. The LUT was not saved.",
+      buttons: ["Open Blackmagic website", "OK"],
+      defaultId: 1,
+      cancelId: 1,
+    });
+    if (result.response === 0)
+      await shell.openExternal(
+        "https://www.blackmagicdesign.com/products/davinciresolve",
+      );
+    return {
+      status: "not-installed",
+      message,
+    };
+  }
+
+  const requestedName = path
+    .basename(String(name || "TrueScene.cube"))
+    .replace(/\.(?:cube|png)$/i, "")
+    .replace(/[<>:"/\\|?*\x00-\x1f]/g, "_")
+    .replace(/[. ]+$/g, "")
+    .trim();
+  const stem =
+    /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/i.test(requestedName)
+      ? `LUT-${requestedName}`
+      : requestedName || "TrueScene";
+
+  let filePath;
+  for (let index = 1; index <= 100; index++) {
+    const suffix = index === 1 ? "" : ` (${index})`;
+    const candidate = path.join(resolveLutDirectory, `${stem}${suffix}.cube`);
+    try {
+      await fs.promises.writeFile(candidate, text, {
+        encoding: "utf8",
+        flag: "wx",
+      });
+      filePath = candidate;
+      break;
+    } catch (error) {
+      if (error.code !== "EEXIST") throw error;
+    }
+  }
+  if (!filePath)
+    throw new Error("Could not find an unused filename for this LUT.");
+
+  await dialog.showMessageBox(mainWindow, {
+    type: "info",
+    title: "LUT exported",
+    message: `${path.basename(filePath)} was exported to DaVinci Resolve.`,
+    detail: `${filePath}\n\nIn DaVinci Resolve, click Update List to refresh the LUT library.`,
+    buttons: ["OK"],
+  });
+  return { status: "exported", filePath, name: path.basename(filePath) };
 });
 
 // Export Hald CLUT PNG (binary)
@@ -1226,6 +1507,54 @@ ipcMain.on("truescene:monitor-data", (_e, data) => {
   }
 });
 
+function keepAcceleratorsDisplayOnly(items) {
+  return items.map((item) => {
+    const copy = { ...item };
+    if (copy.accelerator) copy.registerAccelerator = false;
+    if (Array.isArray(copy.submenu))
+      copy.submenu = keepAcceleratorsDisplayOnly(copy.submenu);
+    return copy;
+  });
+}
+
+function acceleratorMatches(accelerator, input) {
+  const parts = accelerator.split("+");
+  const key = parts.pop().toLowerCase();
+  const expected = new Set(
+    parts.map((modifier) => {
+      const normalized = modifier.toLowerCase();
+      if (["cmdorctrl", "commandorcontrol"].includes(normalized))
+        return process.platform === "darwin" ? "meta" : "control";
+      if (["cmd", "command"].includes(normalized)) return "meta";
+      if (["ctrl", "control"].includes(normalized)) return "control";
+      if (["alt", "option"].includes(normalized)) return "alt";
+      return normalized;
+    }),
+  );
+  const actual = new Set();
+  if (input.control) actual.add("control");
+  if (input.meta) actual.add("meta");
+  if (input.alt) actual.add("alt");
+  if (input.shift) actual.add("shift");
+  return (
+    key === input.key.toLowerCase() &&
+    expected.size === actual.size &&
+    [...expected].every((modifier) => actual.has(modifier))
+  );
+}
+
+function findAcceleratorItem(items, input) {
+  for (const item of items) {
+    if (item.accelerator && acceleratorMatches(item.accelerator, input))
+      return item;
+    const match = item.submenu?.items
+      ? findAcceleratorItem(item.submenu.items, input)
+      : null;
+    if (match) return match;
+  }
+  return null;
+}
+
 function createWindow() {
   mainWindow = new BrowserWindow({
     minWidth: 1280,
@@ -1254,7 +1583,7 @@ function createWindow() {
   const run = (cmd, arg) => () =>
     mainWindow.webContents.send("truescene:menu", cmd, arg);
 
-  mainWindowMenu = Menu.buildFromTemplate([
+  const menuTemplate = [
     {
       label: "File",
       submenu: [
@@ -1334,6 +1663,10 @@ function createWindow() {
         {
           label: "AI Erase…",
           click: run("aiErase"),
+        },
+        {
+          label: "Photo Bridge",
+          click: () => openPhotoBridgeWindow(),
         },
       ],
     },
@@ -1495,7 +1828,23 @@ function createWindow() {
         { label: "Preset Manager", click: run("presets") },
       ],
     },
-  ]);
+  ];
+  mainWindowMenu = Menu.buildFromTemplate(
+    keepAcceleratorsDisplayOnly(menuTemplate),
+  );
+
+  mainWindow.webContents.on("before-input-event", (event, input) => {
+    if (input.type !== "keyDown") return;
+    const item = findAcceleratorItem(mainWindowMenu.items, input);
+    if (!item || typeof item.click !== "function") return;
+    event.preventDefault();
+    if (item.accelerator === "Alt+F4") {
+      mainWindow.webContents.send("CloseWindowConfirm");
+      return;
+    }
+    if (item.type === "checkbox") item.checked = !item.checked;
+    item.click(item, mainWindow, input);
+  });
 
   mainWindow.setMenu(mainWindowMenu);
 }
@@ -1851,9 +2200,6 @@ ipcMain.handle("truescene:ai-erase-open", async (event, payload) => {
     height,
     name: path.basename(String(payload.name || "image")),
     mimeType: String(payload.mimeType || ""),
-    maskModel: /^[\w.-]+\.tflite$/i.test(payload.maskModel || "")
-      ? payload.maskModel
-      : "deeplab_v3.tflite",
     data: Uint8Array.from(imageData),
   };
   createAIEraseWindow();
@@ -1878,6 +2224,52 @@ ipcMain.handle("truescene:ai-erase-model-info", (event) => {
     path: modelPath && fs.existsSync(modelPath) ? modelPath : "",
     name: modelPath ? path.basename(modelPath) : "",
   };
+});
+
+ipcMain.handle("truescene:ai-erase-detect-subject", (event, payload) => {
+  aiEraseWindowFrom(event);
+  const { width, height, imageData } = readAIImage(payload);
+  const image = Uint8Array.from(imageData);
+  const worker = new WorkerThread(
+    path.join(__dirname, "ai-erase-detect-worker.js"),
+    {
+      workerData: {
+        width,
+        height,
+        image: image.buffer,
+      },
+      transferList: [image.buffer],
+    },
+  );
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const finish = (error, result) => {
+      if (settled) return;
+      settled = true;
+      if (error) reject(error);
+      else resolve(result);
+    };
+    worker.on("message", (message) => {
+      if (message.type === "progress") {
+        const win = aiEraseWindow;
+        if (win && !win.isDestroyed())
+          win.webContents.send("truescene:ai-erase-detect-progress", message);
+      } else if (message.type === "result") {
+        finish(null, message);
+      } else if (message.type === "error") {
+        finish(new Error(message.message || "Subject detection failed."));
+      }
+    });
+    worker.once("error", (error) => finish(error));
+    worker.once("exit", (code) => {
+      if (!settled)
+        finish(
+          new Error(
+            `Subject detection worker stopped unexpectedly (exit ${code}).`,
+          ),
+        );
+    });
+  });
 });
 
 ipcMain.handle("truescene:ai-erase-select-model", async (event) => {

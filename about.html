@@ -92,9 +92,9 @@
 
         <hr />
         <div>
-          <h4>Electron <span id="electronVersion"></span></h4>
-          <h4>Chromium <span id="chromeVersion"></span></h4>
-          <h4>Node.js <span id="nodeVersion"></span></h4>
+          <h4><a href="https://www.electronjs.org/" target="_blank" rel="noopener noreferrer">Electron</a> <span id="electronVersion"></span></h4>
+          <h4><a href="https://www.chromium.org/" target="_blank" rel="noopener noreferrer">Chromium</a> <span id="chromeVersion"></span></h4>
+          <h4><a href="https://nodejs.org/" target="_blank" rel="noopener noreferrer">Node.js</a> <span id="nodeVersion"></span></h4>
         </div>
 
         <hr />
@@ -260,12 +260,13 @@
               height="24px" />
             <hr class="spacerelement" />
             <div>
-              <strong>MediaPipe Task Vision</strong>
+              <a href="https://www.npmjs.com/package/@mediapipe/tasks-vision" target="_blank" rel="noopener noreferrer">
+                @mediapipe/tasks-vision
+              </a>
               <p class="mns-text-opacity50 mns-text-small">
-                A library to use Google DeepLab Model to create Depth of Field
-                Effect.
+                Google MediaPipe vision tasks for subject segmentation. Package
+                license: Apache-2.0.
               </p>
-              <h4>@mediapipe/tasks-vision</h4>
             </div>
           </span>
           <span class="monosource_span">
@@ -276,11 +277,13 @@
               height="24px" />
             <hr class="spacerelement" />
             <div>
-              <strong>libraw-wasm</strong>
+              <a href="https://github.com/ybouane/LibRaw-Wasm" target="_blank" rel="noopener noreferrer">
+                libraw-wasm
+              </a>
               <p class="mns-text-opacity50 mns-text-small">
-                A library to decode raw iamges.
+                WebAssembly bindings for RAW image decoding. Package license:
+                ISC; see the project for underlying LibRaw notices.
               </p>
-              <h4>libraw-wasm</h4>
             </div>
           </span>
           <span class="monosource_span">
@@ -291,11 +294,30 @@
               height="24px" />
             <hr class="spacerelement" />
             <div>
-              <strong>sharp</strong>
+              <a href="https://sharp.pixelplumbing.com/" target="_blank" rel="noopener noreferrer">
+                sharp
+              </a>
               <p class="mns-text-opacity50 mns-text-small">
-                A library to export with different color profiles.
+                High-performance image processing. Package license:
+                Apache-2.0; bundled native dependencies have their own notices.
               </p>
-              <h4>sharp</h4>
+            </div>
+          </span>
+          <span class="monosource_span">
+            <img
+              alt="reference"
+              src="images/colored-icons/node.svg"
+              width="24px"
+              height="24px" />
+            <hr class="spacerelement" />
+            <div>
+              <a href="https://github.com/microsoft/onnxruntime" target="_blank" rel="noopener noreferrer">
+                ONNX Runtime Node.js
+              </a>
+              <p class="mns-text-opacity50 mns-text-small">
+                Runs the bundled ONNX subject-detection model. Package license:
+                MIT.
+              </p>
             </div>
           </span>
         </div>
@@ -402,19 +424,191 @@
         </div>
 
         <hr />
-        <h1>License</h1>
+        <h1>Bundled Models</h1>
+        <p class="mns-text-opacity50 mns-text-small">
+          Model files have separate attribution and licensing from the
+          application and its runtime libraries. Check each model's upstream
+          terms before redistributing it.
+        </p>
+        <div class="credits-grid">
+          <span class="monosource_span">
+            <div>
+              <a href="https://ai.google.dev/edge/mediapipe/solutions/vision/image_segmenter" target="_blank" rel="noopener noreferrer">
+                MediaPipe segmentation models
+              </a>
+              <p class="mns-text-opacity50 mns-text-small">
+                Bundled TFLite files: DeepLab v3, Selfie Multiclass, and Selfie
+                Segmenter. Model metadata identifies MediaPipe; consult the
+                linked guide and the model-specific terms for attribution.
+              </p>
+            </div>
+          </span>
+          <span class="monosource_span">
+            <div>
+              <a href="https://github.com/open-mmlab/mmdetection" target="_blank" rel="noopener noreferrer">
+                RTMDet-Ins S (ONNX)
+              </a>
+              <p class="mns-text-opacity50 mns-text-small">
+                Bundled as
+                <strong>rtmdet-ins_s_ligero_fp32.onnx</strong> for AI Erase. This
+                links to the MMDetection project for the model family; the ONNX
+                file does not record its source checkpoint or license, so
+                verify those with the checkpoint provider.
+              </p>
+            </div>
+          </span>
+        </div>
+
+        <hr />
+        <h1>Color Profiles</h1>
+        <p class="mns-text-opacity50 mns-text-small">
+          The listed copyright text is read from each bundled ICC profile's
+          embedded metadata. Soft proofing also uses built-in matrix and
+          transfer-curve approximations for sRGB, Adobe RGB, Display P3,
+          Rec. 2020, Rec. 709, and ProPhoto RGB; it does not parse arbitrary ICC
+          files.
+          <a href="https://www.color.org/" target="_blank" rel="noopener noreferrer">ICC</a>
+        </p>
+        <div class="credits-grid">
+          <span class="monosource_span">
+            <div>
+              <strong>CC0 metadata</strong>
+              <p class="mns-text-opacity50 mns-text-small">
+                AdobeCompat-v2, ProPhoto-v2-magic, ProPhoto-v4,
+                Rec2020-v2-magic, and sRGB-v2-magic.
+                <a href="https://creativecommons.org/publicdomain/zero/1.0/" target="_blank" rel="noopener noreferrer">CC0 1.0</a>
+              </p>
+            </div>
+          </span>
+          <span class="monosource_span">
+            <div>
+              <strong>Adobe Systems, Inc.</strong>
+              <p class="mns-text-opacity50 mns-text-small">
+                ColorMatch RGB and U.S. Web Coated (SWOP) v2 profiles carry
+                “Copyright 2000 Adobe Systems, Inc.” in their ICC metadata.
+                <a href="https://helpx.adobe.com/photoshop/using/color-profiles.html" target="_blank" rel="noopener noreferrer">Adobe color profiles</a>
+              </p>
+            </div>
+          </span>
+          <span class="monosource_span">
+            <div>
+              <strong>Apple Inc.</strong>
+              <p class="mns-text-opacity50 mns-text-small">
+                Rec709.icc carries “Copyright Apple Inc., 2015” in its ICC
+                metadata.
+                <a href="https://support.apple.com/guide/colorsync-utility/welcome/mac" target="_blank" rel="noopener noreferrer">ColorSync Utility</a>
+              </p>
+            </div>
+          </span>
+        </div>
+
+        <hr />
+        <h1>Bundled Fonts</h1>
+        <p class="mns-text-opacity50 mns-text-small">
+          Font copyright and license terms belong to their respective
+          designers/publishers; the app's Apache-2.0 license does not replace
+          those terms.
+        </p>
+        <div class="credits-grid">
+          <span class="monosource_span">
+            <div>
+              <strong>Noto Sans/Serif, Noto CJK, Noto Color Emoji</strong>
+              <p class="mns-text-opacity50 mns-text-small">
+                Noto project fonts by Google and Adobe.
+                <a href="https://fonts.google.com/noto" target="_blank" rel="noopener noreferrer">Font family and license information</a>
+              </p>
+            </div>
+          </span>
+          <span class="monosource_span">
+            <div>
+              <strong>Roboto, Roboto Mono, Roboto Flex</strong>
+              <p class="mns-text-opacity50 mns-text-small">
+                Roboto type families.
+                <a href="https://fonts.google.com/?query=Roboto" target="_blank" rel="noopener noreferrer">Google Fonts family pages</a>
+              </p>
+            </div>
+          </span>
+          <span class="monosource_span">
+            <div>
+              <strong>Source Sans Pro</strong>
+              <p class="mns-text-opacity50 mns-text-small">
+                Adobe's open-source type family.
+                <a href="https://github.com/adobe-fonts/source-sans" target="_blank" rel="noopener noreferrer">Adobe Fonts source and license</a>
+              </p>
+            </div>
+          </span>
+          <span class="monosource_span">
+            <div>
+              <strong>Inconsolata and Shantell Sans</strong>
+              <p class="mns-text-opacity50 mns-text-small">
+                <a href="https://github.com/googlefonts/Inconsolata" target="_blank" rel="noopener noreferrer">Inconsolata</a>
+                and
+                <a href="https://fonts.google.com/specimen/Shantell+Sans" target="_blank" rel="noopener noreferrer">Shantell Sans</a>
+                upstream projects and license files.
+              </p>
+            </div>
+          </span>
+          <span class="monosource_span">
+            <div>
+              <strong>Material Symbols</strong>
+              <p class="mns-text-opacity50 mns-text-small">
+                Google's icon font.
+                <a href="https://fonts.google.com/icons" target="_blank" rel="noopener noreferrer">Icons and licensing</a>
+              </p>
+            </div>
+          </span>
+          <span class="monosource_span">
+            <div>
+              <strong>DSEG</strong>
+              <p class="mns-text-opacity50 mns-text-small">
+                Digital-segment font family by Keshikan.
+                <a href="https://github.com/keshikan/DSEG" target="_blank" rel="noopener noreferrer">Project and license</a>
+              </p>
+            </div>
+          </span>
+          <span class="monosource_span">
+            <div>
+              <strong>Google Sans Flex and Samsung One UI Sans</strong>
+              <p class="mns-text-opacity50 mns-text-small">
+                These branded font files retain their owners' separate terms;
+                the links provide product/family information, not a license
+                grant.
+                <a href="https://fonts.google.com/?query=Google%20Sans%20Flex" target="_blank" rel="noopener noreferrer">Google Sans search</a>
+                ·
+                <a href="https://www.samsung.com/us/apps/one-ui/" target="_blank" rel="noopener noreferrer">Samsung One UI</a>
+              </p>
+            </div>
+          </span>
+          <span class="monosource_span">
+            <div>
+              <strong>Monosource, Datatype, and SSC</strong>
+              <p class="mns-text-opacity50 mns-text-small">
+                Project-specific fonts and icon assets credited to VJDY Official
+                Pictures; see the
+                <a href="https://github.com/vjdyofficial/TrueSceneStudio" target="_blank" rel="noopener noreferrer">project source</a>.
+              </p>
+            </div>
+          </span>
+        </div>
+
+        <hr />
+        <h1>Copyright and License</h1>
+        <p class="mns-text-opacity50 mns-text-small">
+          TrueScene Studio is © <span id="copyrightYear"></span> VJDY Official
+          Pictures and is licensed under Apache License 2.0. Third-party
+          libraries, models, fonts, and profiles remain subject to their own
+          copyright notices and license terms.
+        </p>
         <code id="license"> </code>
 
         <hr />
         <div>
           <h2>MADE WITH LOVE IN THE PHILIPPINES!</h2>
-          <h3>&copy; VJDY Official Pictures, All Rights Reserved.</h3>
+          <h3>&copy; <span id="copyrightYearFooter"></span> VJDY Official Pictures.</h3>
         </div>
         <h3>TrueScene and its logo are owned by VJDY Official Pictures.</h3>
         <h3>Node.js and its logo are owned by OpenJS Foundation.</h3>
-        <h3>
-          Codes are 100% original and no Adobe's source code has been reused.
-        </h3>
+        <h3>Third-party components retain their own copyright and license terms.</h3>
         <h3>
           This app is the inspiration of Snapseed's GPU Photo Manipulation.
         </h3>
@@ -425,6 +619,8 @@
       const year = now.toLocaleDateString(undefined, {
         year: "numeric",
       });
+      document.getElementById("copyrightYear").innerText = year;
+      document.getElementById("copyrightYearFooter").innerText = year;
 
       fetch("LICENSE")
         .then((response) => response.text())

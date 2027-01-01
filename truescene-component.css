@@ -1429,6 +1429,73 @@ input[type="radio"] {
   box-shadow: 0 0 0 2px var(--panel) inset;
 }
 
+.color-filter-controls {
+  display: grid;
+  gap: 8px;
+}
+.color-filter-palette {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5px;
+}
+.color-filter-preset,
+.color-filter-slot button,
+.color-filter-clear {
+  min-width: 0;
+  padding: 5px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--panel);
+  color: var(--text);
+  cursor: pointer;
+}
+.color-filter-preset {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  text-align: left;
+}
+.color-filter-preset i,
+.color-filter-slot i {
+  flex: 0 0 16px;
+  width: 16px;
+  height: 16px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+}
+.color-filter-preset.on {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.color-filter-slot {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) 28px 28px;
+  align-items: center;
+  gap: 5px;
+}
+.color-filter-slot button {
+  padding: 2px;
+}
+.color-filter-slot button:disabled {
+  opacity: .45;
+  cursor: default;
+}
+.color-filter-strength {
+  display: grid;
+  gap: 3px;
+  color: var(--muted);
+}
+.color-filter-strength span {
+  display: flex;
+  justify-content: space-between;
+}
+.color-filter-strength input {
+  width: 100%;
+}
+.color-filter-status {
+  color: var(--muted);
+}
+
 .tabs {
   display: flex;
   gap: 4px;
@@ -1441,6 +1508,27 @@ input[type="radio"] {
 .tabs button.on {
   background: var(--accent);
   color: var(--panel);
+}
+.curve-space-option {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.curve-space-option > button {
+  min-width: 0;
+}
+.curve-space-option > label {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--muted);
+  font-size: 11px;
+  cursor: pointer;
+}
+.curve-space-option input {
+  margin: 0;
 }
 .gs {
   display: block;

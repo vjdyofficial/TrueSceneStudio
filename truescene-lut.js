@@ -48,8 +48,9 @@ export async function cubeToHaldPng(text, level) {
 }
 
 export function start({ dialog, show }) {
-  const P = { format: 'cube', size: 33, level: 8, grid: true, gridN: 8, title: 'file', custom: '' };
+  const P = { format: 'cube', destination: 'file', size: 33, level: 8, grid: true, gridN: 8, title: 'file', custom: '' };
   try { Object.assign(P, JSON.parse(localStorage.getItem(KEY))); } catch {}
+  if (!['file', 'resolve'].includes(P.destination)) P.destination = 'file';
   const d = dialog('LUT Export');
   d.classList.add('ts-lut');
   const pick = (k, label, list) => `<label data-row="${k}">${label}<select data-k="${k}">${list.map(([v, t]) => `<option value="${v}">${t}</option>`).join('')}</select></label>`;
@@ -57,6 +58,7 @@ export function start({ dialog, show }) {
     ${pick('title', 'Title', [['file', 'Photo file name'], ['path', 'Full path of the photo'], ['custom', 'Custom title']])}
     <label data-row="custom">Custom title<input type="text" data-k="custom" maxlength="120"></label>
     ${pick('format', 'Format', [['cube', '.cube file'], ['hald', 'Hald CLUT (PNG)']])}
+    ${pick('destination', 'Save to', [['file', 'Choose a file'], ['resolve', 'DaVinci Resolve']])}
     ${pick('size', 'CUBE size', [[17, '17'], [33, '33'], [65, '65']])}
     ${pick('level', 'Hald level', [[8, '8 (512 × 512)'], [12, '12 (1728 × 1728)'], [16, '16 (4096 × 4096)']])}
     <div class="lut-preview-wrap">
@@ -68,6 +70,7 @@ export function start({ dialog, show }) {
     ${pick('gridN', 'Grid divisions', [[4, '4 × 4'], [8, '8 × 8'], [16, '16 × 16']])}
     <button type="button">Export</button>`);
 
+  const exportButton = d.lastElementChild;
   const preview = d.querySelector('#lutPreview');
   const gridCanvas = d.querySelector('#lutGrid');
   const empty = d.querySelector('#lutPreviewEmpty');
@@ -76,6 +79,10 @@ export function start({ dialog, show }) {
   const rows = () => {
     d.querySelector('[data-row=size]').style.display = P.format === 'cube' ? '' : 'none';
     d.querySelector('[data-row=level]').style.display = P.format === 'hald' ? '' : 'none';
+    d.querySelector('[data-row=destination]').style.display = P.format === 'cube' ? '' : 'none';
+    exportButton.textContent = P.format === 'cube' && P.destination === 'resolve'
+      ? 'Export to DaVinci Resolve'
+      : 'Export';
   };
 
   const store = () => {
@@ -186,10 +193,16 @@ export function start({ dialog, show }) {
       : requestedName.replace(/\.(?:cube|png)$/i, '.cube');
     const ipc = window.require?.('electron')?.ipcRenderer;
     if (ipc) {
+      if (options.destination === 'resolve') {
+        if (png) throw new Error('DaVinci Resolve export requires a .cube LUT.');
+        return ipc.invoke('truescene:export-resolve-lut', { name, text: data });
+      }
       return png
         ? ipc.invoke('truescene:export-hald', { name, data })
         : ipc.invoke('truescene:export-cube', { name, text: data });
     }
+    if (options.destination === 'resolve')
+      throw new Error('DaVinci Resolve export is only available in the desktop app.');
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([data], { type: png ? 'image/png' : 'text/plain' }));
     a.download = name;
@@ -203,12 +216,25 @@ export function start({ dialog, show }) {
       const stem = P.title === 'custom' && P.custom.trim() ? P.custom.trim().replace(/[\\/:*?"<>|]/g, '_') : base;
       const png = P.format === 'hald';
       const name = png ? `${stem}_hald${P.level}.png` : `${stem}.cube`;
-      const saved = await window.exportCubeText(cube, { name, title: lutTitle(), format: P.format, level: +P.level });
+      const toResolve = !png && P.destination === 'resolve';
+      const saved = await window.exportCubeText(cube, {
+        name,
+        title: lutTitle(),
+        format: P.format,
+        level: +P.level,
+        destination: toResolve ? 'resolve' : 'file',
+      });
+      if (toResolve) {
+        if (saved?.status === 'not-installed') return;
+        if (saved?.status !== 'exported')
+          throw new Error('DaVinci Resolve LUT export did not complete.');
+        return;
+      }
       if (saved === null) notify('cube', 'canceled', 'LUT export canceled');
       else notify('cube', 'done', `Exported ${name}`);
     } catch (err) { notify('cube', 'error', `LUT export failed: ${err.message}`); }
   };
-  d.lastElementChild.onclick = run;
+  exportButton.onclick = run;
   window.app.exportCUBE = run;
   window.app.lutSettings = () => { show(d); requestPreview(); };
 }

@@ -1,5 +1,3 @@
-import { segmentSubjectMask } from "./truescene-dof.js";
-
 const ipc = window.require("electron").ipcRenderer;
 const $ = (id) => document.getElementById(id);
 const originalCanvas = $("originalCanvas");
@@ -323,7 +321,6 @@ function receiveSource(payload) {
     height: payload.height,
     name: payload.name || "image",
     mimeType: payload.mimeType || "",
-    maskModel: payload.maskModel || "deeplab_v3.tflite",
   };
   originalCanvas.width = maskCanvas.width = source.width;
   originalCanvas.height = maskCanvas.height = source.height;
@@ -351,7 +348,7 @@ function receiveSource(payload) {
   $("removeObject").disabled = false;
   resetMask();
   setBusy(false);
-  message("Image ready. Detect the dominant supported subject class or paint the area to remove.");
+  message("Image ready. Detect a subject with the bundled ONNX model or paint an area to remove.");
 }
 
 $("brushSize").oninput = () => {
@@ -413,18 +410,24 @@ $("redo").onclick = () => {
 $("detectSubject").onclick = async () => {
   if (!source || processing) return;
   $("detectSubject").disabled = true;
-  message("Detecting supported foreground subjects locally…");
   try {
-    const bitmap = await createImageBitmap(originalCanvas);
-    try {
-      const mask = await segmentSubjectMask(bitmap, source.maskModel, { dominant: true });
-      applySubjectMask(mask);
-      message("Dominant subject mask ready. Refine it with Brush or Erase Mask before removal.");
-    } finally {
-      bitmap.close();
-    }
+    const pixels = originalContext.getImageData(
+      0,
+      0,
+      source.width,
+      source.height,
+    ).data;
+    const mask = await ipc.invoke("truescene:ai-erase-detect-subject", {
+      width: source.width,
+      height: source.height,
+      image: pixels,
+    });
+    if (mask.width !== source.width || mask.height !== source.height)
+      throw new Error("The subject model returned a mask with invalid dimensions.");
+    applySubjectMask(mask);
+    message("Subject mask ready. Refine it with Brush or Erase Mask before removal.");
   } catch (error) {
-    message(`Subject detection failed: ${error.message}`, true);
+    message(`ONNX subject detection failed: ${error.message}`, true);
   } finally {
     $("detectSubject").disabled = !source || processing;
   }
@@ -544,6 +547,10 @@ ipc.on("truescene:ai-erase-progress", (_event, update) => {
   if (!processing) return;
   progress.value = Math.max(0, Math.min(100, Math.round(update.progress * 100)));
   message(update.message || "Inpainting…");
+});
+ipc.on("truescene:ai-erase-detect-progress", (_event, update) => {
+  if (!source || processing) return;
+  message(update.message || "Detecting subject…");
 });
 ipc.send("truescene:ai-erase-ready");
 ipc.invoke("truescene:ai-erase-model-info").then((model) => {
