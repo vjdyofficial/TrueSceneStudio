@@ -3,7 +3,7 @@ Welcome to TrueScene Studio App!
 
 TrueScene - A Photo Manipulation, Color Grade and LUT Creator for the photos transforming to what can see in real world.
 
-![alt text](image.png)
+![alt text](/docs/image.png)
 
 ## Features
 
@@ -48,11 +48,11 @@ This memory usage will vary on other devices.
 | 8160 × 8160 | 66.6 | 266 MB | 3.10 GB |
 
 ## Monitoring Feature
-![alt text](image-1.png)
+![alt text](/docs/image-1.png)
 This is inspired from Davinci Resolve's Scope Monitoring, which is nice to see the 4 different monitors. it's best to use on external monitor such as your cellphone, portable monitor and TV!
 
 ## Photo Bridge System
-![alt text](image-2.png)
+![alt text](/docs/image-2.png)
 
 This is a feature to automatically send your photos from the camera apps like ProShot, Open Camera, LMC 8.4 and Default Camera app!
 
