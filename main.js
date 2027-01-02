@@ -530,6 +530,29 @@ ipcMain.handle(
   },
 );
 
+ipcMain.handle("clamp-warning", async (event, size) => {
+  console.warn(
+    `Render clamped: ${size.sourceWidth}x${size.sourceHeight} -> ${size.width}x${size.height}`,
+  );
+  const { response } = await dialog.showMessageBox(BrowserWindow.fromWebContents(event.sender), {
+    type: "none",
+    title: "Render size limited",
+    message: "This photo is too large to render at full size.",
+    detail:
+      `TrueScene Studio has limited the render size to ${size.width} x ${size.height} pixels to prevent excessive memory usage.\n\n` +
+      `See the expected estimated memory usage at https://github.com/vjdyofficial/TrueSceneStudio/blob/main/README.md \n\n` +
+      `Original: ${size.sourceWidth} x ${size.sourceHeight}\nRender and export: ${size.width} x ${size.height}`,
+    buttons: ["OK", "Learn more"],
+    defaultId: 0,
+    cancelId: 0,
+  });
+  if (response === 1) {
+    await shell.openExternal(
+      "https://github.com/vjdyofficial/TrueSceneStudio/blob/main/README.md",
+    );
+  }
+});
+
 ipcMain.handle("truescene:choose-export-dir", async (e) => {
   const win = BrowserWindow.fromWebContents(e.sender);
 

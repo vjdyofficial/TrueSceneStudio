@@ -200,6 +200,11 @@ worker.onmessage = ({ data: m }) => {
     setPreviewDimensions(m);
     if (m.previewScale >= 1) refreshBeforeAfter();
   } else if (m.type === 'dimensions') setPreviewDimensions(m);
+  else if (m.type === 'clamp-warning') {
+    const { type, ...size } = m;
+    window.require?.('electron')?.ipcRenderer.invoke('clamp-warning', size)
+      .catch(error => notify('app', 'error', `Clamp warning failed: ${error.message}`));
+  }
   else if (m.type === 'webgl-context-lost') notify('render', 'error', 'WebGL2 context lost; attempting recovery…');
   else if (m.type === 'error') notify('app', 'error', m.message);
   else if (m.type === 'webgl-fatal') {

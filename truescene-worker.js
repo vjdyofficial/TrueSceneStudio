@@ -1779,7 +1779,7 @@ function request() {
   if (!dirty) dirty = true;
   clearTimeout(pendingT);
   const wait =
-    heavy() && S >= 1 && !interactive
+    heavy() && S >= fullScale() && !interactive
       ? Math.max(0, HEAVY_MS - (performance.now() - lastRender))
       : 0;
   const run = () =>
@@ -1798,7 +1798,8 @@ function request() {
           height: outputDimensions()[1],
           sourceWidth: srcW,
           sourceHeight: srcH,
-          previewScale: S,
+          // a clamped full render still counts as full for the UI
+          previewScale: S >= fullScale() ? 1 : S,
         });
       } catch (e) {
         dirty = false;
@@ -1976,15 +1977,46 @@ function applyCrop() {
   T.lmc = null;
   reportDimensions();
 }
+// Full-quality render limit: longest side, aspect ratio preserved.
+const MAX_SIDE = 8160;
+let bufferLimit = 1, // lowered if WebGL gives a smaller buffer than requested
+  clampSent = false;
+const fullScale = () =>
+  Math.min(bufferLimit, MAX_SIDE / Math.max(imgW, imgH, 1));
 function setScale(k) {
+  const full = k >= 1;
+  k = Math.min(k, fullScale());
   if (!img || k === S) return;
   S = k;
   const [w, h] = outputDimensions(S);
   if (cv.width !== w) cv.width = w;
   if (cv.height !== h) cv.height = h;
+  if (full) {
+    fitBuffer();
+    warnClamp(); // once per opened file, with the final size
+  }
   freeProofRT();
   buildTargets();
   request();
+}
+function fitBuffer() {
+  const ratio = Math.min(
+    gl.drawingBufferWidth / cv.width,
+    gl.drawingBufferHeight / cv.height,
+  );
+  if (!(ratio > 0 && ratio < 1)) return;
+  S *= ratio * 0.99;
+  bufferLimit = S;
+  const [w, h] = outputDimensions(S);
+  cv.width = w;
+  cv.height = h;
+}
+function warnClamp() {
+  if (!img || clampSent || fullScale() >= 1) return;
+  clampSent = true;
+  const [width, height] = outputDimensions(fullScale());
+  const [sourceWidth, sourceHeight] = outputDimensions();
+  postMessage({ type: "clamp-warning", width, height, sourceWidth, sourceHeight });
 }
 // Crop the final composite while retaining full-frame coordinates throughout rendering.
 let srcW = 1,
@@ -1996,6 +2028,8 @@ function resize(w, h) {
   // canvas + render targets for a new photo
   imgW = w;
   imgH = h;
+  bufferLimit = 1;
+  clampSent = false;
   S = Math.min(1, PREVIEW_MAX / Math.max(imgW, imgH));
   hasMask = false;
   hasSubjectMask = false;
