@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ page.title | default: site.title }}</title>
+  <link rel="stylesheet" href="/src/styles.css">
+  <link rel="stylesheet" href="/src/fonts.css">
+  <link rel="icon" href="/favicon.ico">
+  <style>
+    .doc { width: 100%; max-width: 900px; line-height: 1.6; position: relative; z-index: 1; }
+    .doc a { color: var(--accentcolor-1); }
+    .doc table { border-collapse: collapse; width: 100%; }
+    .doc th, .doc td { border: 1px solid var(--strokecolor); padding: 8px 12px; text-align: left; }
+  </style>
+</head>
+<body>
+  <nav>
+    <div class="nav-default">
+      <a href="/"><img alt="VJDY Official Pictures" src="/assets/logo/officiallogo.svg" height="56"></a>
+      <a href="{{ '/' | relative_url }}">{{ site.title }}</a>
+    </div>
+  </nav>
+  <div class="doc">
+    {{ content }}
+  </div>
+  <footer></footer>
+  <script src="/src/footer.js"></script>
+</body>
+</html>
